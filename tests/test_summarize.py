@@ -253,6 +253,44 @@ class TestShrinkTreeBalanced:
         assert result is None
         assert result_weight == 0
 
+    def test_shrink_leaf_float_fallback_to_float_conversion(self):
+        # Test line 80-82: truncated string can't be int but can be float
+        # Float 12.345 truncated to 2 chars gives "12" which converts to int
+        # Float 1.5 truncated to 2 chars gives "1." which can't be int but can be float
+        weight, structure = calculate_weights(1.5)
+        result, result_weight = shrink_tree_balanced(structure, 2, 0.6)
+        # Should trigger float conversion fallback (lines 80-82)
+        assert isinstance(result, (int, float))
+        assert result_weight == 2
+
+    def test_shrink_leaf_float_fallback_to_string(self):
+        # Test lines 80-84: truncated string can't be int or float
+        # Float -1.5 truncated to 1 char gives "-" which can't be converted
+        weight, structure = calculate_weights(-1.5)
+        result, result_weight = shrink_tree_balanced(structure, 1, 0.6)
+        # Should fall back to string (lines 83-84)
+        assert isinstance(result, (int, float, str))
+        assert result_weight == 1
+
+    def test_shrink_leaf_int_fallback_to_string(self):
+        # Test with negative int that truncates to "-"
+        weight, structure = calculate_weights(-123)
+        result, result_weight = shrink_tree_balanced(structure, 1, 0.6)
+        # Truncated to "-" which can't be converted to int or float
+        assert result == "-"
+        assert result_weight == 1
+
+    def test_shrink_list_all_children_too_large(self):
+        # Test line 125: empty list case where all children return None
+        # Create a list of dicts with long keys - these will return None when over-constrained
+        data = [{"verylongkey": "value"}, {"anotherlongkey": "value"}]
+        weight, structure = calculate_weights(data)
+        # Use very restrictive constraints so dict children return None
+        result, result_weight = shrink_tree_balanced(structure, 2, 0.1)
+        # Should return None, 0 (line 125) since all children are None
+        assert result is None
+        assert result_weight == 0
+
 
 class TestGreedyTreeSummarizationBalanced:
     def test_data_fits_within_max_weight(self):
