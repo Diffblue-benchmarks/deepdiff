@@ -800,3 +800,59 @@ def test_convert_oversized_ints_negative():
     data = {"neg": -(10**100)}
     result = _convert_oversized_ints(data)
     assert isinstance(result["neg"], str)
+
+
+def test_json_dumps_orjson_sort_keys_raises():
+    """Test json_dumps with orjson and sort_keys parameter raises TypeError"""
+    try:
+        import orjson
+    except ImportError:
+        pytest.skip("orjson not available")
+
+    data = {"name": "John", "age": 30}
+    with pytest.raises(TypeError, match="orjson does not accept the sort_keys parameter"):
+        json_dumps(data, sort_keys=True)
+
+
+def test_json_dumps_orjson_oversized_int():
+    """Test json_dumps with orjson handles oversized integers"""
+    try:
+        import orjson
+    except ImportError:
+        pytest.skip("orjson not available")
+
+    data = {"big": 10**100}
+    result = json_dumps(data)
+    assert isinstance(result, str)
+    assert "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" in result
+
+
+def test_json_dumps_orjson_return_bytes():
+    """Test json_dumps with orjson and return_bytes=True"""
+    try:
+        import orjson
+    except ImportError:
+        pytest.skip("orjson not available")
+
+    data = {"name": "John", "age": 30}
+    result = json_dumps(data, return_bytes=True)
+    assert isinstance(result, bytes)
+
+
+def test_json_dumps_orjson_other_type_error():
+    """Test json_dumps with orjson re-raises non-oversized-int TypeErrors"""
+    try:
+        import orjson
+    except ImportError:
+        pytest.skip("orjson not available")
+
+    # Create an object that will cause a TypeError that's not about oversized ints
+    class UnserializableClass:
+        def __init__(self):
+            self.circular_ref = self
+
+    data = {"obj": UnserializableClass()}
+    with pytest.raises(TypeError):
+        # This should trigger a TypeError that's not about oversized ints
+        # and should be re-raised by the else clause on line 855
+        json_dumps(data)
