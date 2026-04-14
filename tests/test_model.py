@@ -334,6 +334,84 @@ class TestTextResult:
 
         assert 'custom_key' in text
 
+    def test_from_tree_set_item_added_or_removed_with_string_quotes(self):
+        """Test _from_tree_set_item_added_or_removed with string item and ADD_QUOTES_TO_STRINGS"""
+        tree = TreeResult()
+        parent_level = DiffLevel(t1={'a', 'b'}, t2={'a', 'b', 'hello'}, report_type='set_item_added')
+        parent_level.path = lambda: 'root[myset]'
+
+        level = DiffLevel(t1=notpresent, t2='hello', report_type='set_item_added')
+        level.up = parent_level
+        tree['set_item_added'].add(level)
+
+        text = TextResult(verbose_level=1)
+        text.ADD_QUOTES_TO_STRINGS = True
+        text._from_tree_set_item_added_or_removed(tree, 'set_item_added')
+
+        assert len(text['set_item_added']) > 0
+        # Check that the string was quoted
+        result_str = next(iter(text['set_item_added']))
+        assert "'hello'" in result_str
+
+    def test_from_tree_set_item_added_or_removed_with_dict_new_path(self):
+        """Test _from_tree_set_item_added_or_removed with dict output and new path"""
+        tree = TreeResult()
+        parent_level = DiffLevel(t1={1, 2}, t2={1, 2, 3}, report_type='set_item_added')
+        parent_level.path = lambda: 'root[myset]'
+
+        level = DiffLevel(t1=notpresent, t2=3, report_type='set_item_added')
+        level.up = parent_level
+        tree['set_item_added'].add(level)
+
+        text = TextResult(verbose_level=1)
+        # Manually set set_item_added to a dict to test is_dict=True path
+        text['set_item_added'] = {}
+        text._from_tree_set_item_added_or_removed(tree, 'set_item_added')
+
+        assert 'root[myset]' in text['set_item_added']
+        assert isinstance(text['set_item_added']['root[myset]'], set)
+        assert 3 in text['set_item_added']['root[myset]']
+
+    def test_from_tree_set_item_added_or_removed_with_dict_existing_path(self):
+        """Test _from_tree_set_item_added_or_removed with dict output and existing path"""
+        tree = TreeResult()
+        parent_level = DiffLevel(t1={1, 2}, t2={1, 2, 3, 4}, report_type='set_item_added')
+        parent_level.path = lambda: 'root[myset]'
+
+        level1 = DiffLevel(t1=notpresent, t2=3, report_type='set_item_added')
+        level1.up = parent_level
+        level2 = DiffLevel(t1=notpresent, t2=4, report_type='set_item_added')
+        level2.up = parent_level
+        tree['set_item_added'].add(level1)
+        tree['set_item_added'].add(level2)
+
+        text = TextResult(verbose_level=1)
+        # Manually set set_item_added to a dict
+        text['set_item_added'] = {}
+        text._from_tree_set_item_added_or_removed(tree, 'set_item_added')
+
+        assert 'root[myset]' in text['set_item_added']
+        assert 3 in text['set_item_added']['root[myset]']
+        assert 4 in text['set_item_added']['root[myset]']
+
+    def test_from_tree_set_item_removed_with_string_quotes(self):
+        """Test _from_tree_set_item_added_or_removed with string removal and quotes"""
+        tree = TreeResult()
+        parent_level = DiffLevel(t1={'a', 'b', 'world'}, t2={'a', 'b'}, report_type='set_item_removed')
+        parent_level.path = lambda: 'root[myset]'
+
+        level = DiffLevel(t1='world', t2=notpresent, report_type='set_item_removed')
+        level.up = parent_level
+        tree['set_item_removed'].add(level)
+
+        text = TextResult(verbose_level=1)
+        text.ADD_QUOTES_TO_STRINGS = True
+        text._from_tree_set_item_added_or_removed(tree, 'set_item_removed')
+
+        assert len(text['set_item_removed']) > 0
+        result_str = next(iter(text['set_item_removed']))
+        assert "'world'" in result_str
+
 
 class TestDeltaResult:
     """Test DeltaResult class"""
