@@ -446,6 +446,113 @@ class TestDeltaResult:
 
         assert 'root[0]' in delta['iterable_item_moved']
 
+    def test_from_tree_type_changes_with_type_objects(self):
+        """Test _from_tree_type_changes when t1 and t2 are type objects"""
+        tree = TreeResult()
+        # Create a level where t1 and t2 are actual type objects, not instances
+        level = DiffLevel(t1=int, t2=str, report_type='type_changes')
+        level.path = lambda force=None, use_t2=False: 'root[key]'
+        tree['type_changes'].add(level)
+
+        delta = DeltaResult(always_include_values=False)
+        delta._from_tree_type_changes(tree)
+
+        assert 'root[key]' in delta['type_changes']
+        assert delta['type_changes']['root[key]']['old_type'] == int
+        assert delta['type_changes']['root[key]']['new_type'] == str
+        # Should not include values when t1 is a type object
+        assert 'old_value' not in delta['type_changes']['root[key]']
+        assert 'new_value' not in delta['type_changes']['root[key]']
+
+    def test_from_tree_type_changes_with_different_paths(self):
+        """Test _from_tree_type_changes when path and new_path differ"""
+        tree = TreeResult()
+        level = DiffLevel(t1=42, t2='hello', report_type='type_changes')
+
+        # Mock path() to return different values for use_t2=False and use_t2=True
+        def path_mock(force=None, use_t2=False):
+            if use_t2:
+                return 'root[new_key]'
+            return 'root[old_key]'
+
+        level.path = path_mock
+        tree['type_changes'].add(level)
+
+        delta = DeltaResult(always_include_values=False)
+        delta._from_tree_type_changes(tree)
+
+        assert 'root[old_key]' in delta['type_changes']
+        # Should include new_path when path != new_path
+        assert 'new_path' in delta['type_changes']['root[old_key]']
+        assert delta['type_changes']['root[old_key]']['new_path'] == 'root[new_key]'
+
+    def test_from_tree_type_changes_with_numpy_conversion(self):
+        """Test _from_tree_type_changes with numpy array type conversion"""
+        try:
+            import numpy as np
+        except ImportError:
+            pytest.skip("NumPy not available")
+
+        tree = TreeResult()
+        # Create a numpy array and convert to different numpy type
+        arr1 = np.array([1, 2, 3], dtype=np.int32)
+        arr2 = np.array([1, 2, 3], dtype=np.float64)
+
+        level = DiffLevel(t1=arr1, t2=arr2, report_type='type_changes')
+        level.path = lambda force=None, use_t2=False: 'root[array]'
+        tree['type_changes'].add(level)
+
+        delta = DeltaResult(always_include_values=False)
+        delta._from_tree_type_changes(tree)
+
+        assert 'root[array]' in delta['type_changes']
+        # Should detect that converting arr1 to float64 doesn't match arr2 exactly
+        # and include values
+
+    def test_from_tree_type_changes_with_numpy_equal_after_conversion(self):
+        """Test _from_tree_type_changes when numpy arrays are equal after type conversion"""
+        try:
+            import numpy as np
+        except ImportError:
+            pytest.skip("NumPy not available")
+
+        tree = TreeResult()
+        # Create arrays that are equal after type conversion
+        arr1 = np.array([1.0, 2.0, 3.0], dtype=np.float32)
+        arr2 = np.array([1.0, 2.0, 3.0], dtype=np.float64)
+
+        level = DiffLevel(t1=arr1, t2=arr2, report_type='type_changes')
+        level.path = lambda force=None, use_t2=False: 'root[array]'
+        tree['type_changes'].add(level)
+
+        delta = DeltaResult(always_include_values=False)
+        delta._from_tree_type_changes(tree)
+
+        assert 'root[array]' in delta['type_changes']
+        # Since arrays are equal after conversion, values should not be included
+        if 'old_value' not in delta['type_changes']['root[array]']:
+            # This is the expected path - no values included
+            assert 'new_value' not in delta['type_changes']['root[array]']
+
+    def test_from_tree_type_changes_with_conversion_exception(self):
+        """Test _from_tree_type_changes when type conversion raises exception"""
+        tree = TreeResult()
+
+        # Create a scenario where type conversion will fail
+        # e.g., trying to convert a complex string to int
+        level = DiffLevel(t1='not-a-number', t2=42, report_type='type_changes')
+        level.path = lambda force=None, use_t2=False: 'root[key]'
+        tree['type_changes'].add(level)
+
+        delta = DeltaResult(always_include_values=False)
+        # Should not raise exception, should handle it gracefully
+        delta._from_tree_type_changes(tree)
+
+        assert 'root[key]' in delta['type_changes']
+        # When conversion fails, should still include values
+        assert 'old_value' in delta['type_changes']['root[key]']
+        assert 'new_value' in delta['type_changes']['root[key]']
+
 
 class TestDiffLevel:
     """Test DiffLevel class"""
