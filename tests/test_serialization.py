@@ -1,6 +1,7 @@
 import json
 import pickle
 import tempfile
+import builtins
 from pathlib import Path
 from decimal import Decimal
 from fractions import Fraction
@@ -14,6 +15,7 @@ from deepdiff.serialization import (
     pretty_print_diff,
     load_path_content,
     save_content_to_path,
+    _save_content,
     _serialize_decimal,
     _serialize_fraction,
     _serialize_tuple,
@@ -856,3 +858,148 @@ def test_json_dumps_orjson_other_type_error():
         # This should trigger a TypeError that's not about oversized ints
         # and should be re-raised by the else clause on line 855
         json_dumps(data)
+
+
+def test_save_content_yaml(temp_dir):
+    """Test _save_content with YAML file type"""
+    try:
+        import yaml
+    except ImportError:
+        pytest.skip("PyYAML not available")
+
+    data = {"name": "John", "age": 30, "city": "NYC"}
+    file_path = temp_dir / "test.yaml"
+
+    _save_content(data, str(file_path), file_type='yaml', keep_backup=True)
+
+    assert file_path.exists()
+    with open(file_path, "r") as f:
+        loaded = yaml.safe_load(f)
+    assert loaded == data
+
+
+def test_save_content_yml(temp_dir):
+    """Test _save_content with YML file type (alias for yaml)"""
+    try:
+        import yaml
+    except ImportError:
+        pytest.skip("PyYAML not available")
+
+    data = {"name": "Jane", "age": 25}
+    file_path = temp_dir / "test.yml"
+
+    _save_content(data, str(file_path), file_type='yml', keep_backup=True)
+
+    assert file_path.exists()
+
+
+def test_save_content_toml(temp_dir):
+    """Test _save_content with TOML file type"""
+    try:
+        import tomli_w
+    except ImportError:
+        pytest.skip("tomli-w not available")
+
+    data = {"name": "Bob", "age": 35, "section": {"key": "value"}}
+    file_path = temp_dir / "test.toml"
+
+    _save_content(data, str(file_path), file_type='toml', keep_backup=True)
+
+    assert file_path.exists()
+    # Verify the file can be read back
+    try:
+        import tomli
+        with open(file_path, "rb") as f:
+            loaded = tomli.load(f)
+        assert loaded == data
+    except ImportError:
+        # Just check the file was created if tomli not available
+        pass
+
+
+def test_save_content_unsupported_format(temp_dir):
+    """Test _save_content raises error for unsupported file type"""
+    data = {"name": "Test"}
+    file_path = temp_dir / "test.unknown"
+
+    with pytest.raises(UnsupportedFormatErr) as exc_info:
+        _save_content(data, str(file_path), file_type='unknown', keep_backup=True)
+
+    assert "unknown" in str(exc_info.value)
+    assert "not known" in str(exc_info.value)
+
+
+def test_save_content_csv_without_clevercsv(temp_dir, monkeypatch):
+    """Test _save_content CSV writing falls back to standard csv module"""
+    # Mock clevercsv import to fail, forcing fallback to standard csv module
+    import sys
+
+    # Save original clevercsv module if it exists
+    clevercsv_backup = sys.modules.get('clevercsv')
+
+    # Remove clevercsv from sys.modules to simulate it not being installed
+    if 'clevercsv' in sys.modules:
+        del sys.modules['clevercsv']
+
+    # Mock the import to raise ImportError
+    def mock_import(name, *args, **kwargs):
+        if name == 'clevercsv':
+            raise ImportError("clevercsv not available")
+        return original_import(name, *args, **kwargs)
+
+    original_import = builtins.__import__
+    monkeypatch.setattr(builtins, '__import__', mock_import)
+
+    try:
+        data = [{"name": "Alice", "age": 28}, {"name": "Bob", "age": 32}]
+        file_path = temp_dir / "test.csv"
+
+        _save_content(data, str(file_path), file_type='csv', keep_backup=True)
+
+        assert file_path.exists()
+        # Verify the CSV content
+        import csv
+        with open(file_path, "r") as f:
+            reader = csv.DictReader(f)
+            rows = list(reader)
+        assert len(rows) == 2
+        assert rows[0]["name"] == "Alice"
+    finally:
+        # Restore clevercsv module if it was there
+        if clevercsv_backup is not None:
+            sys.modules['clevercsv'] = clevercsv_backup
+        monkeypatch.undo()
+
+
+def test_save_content_tsv_without_clevercsv(temp_dir, monkeypatch):
+    """Test _save_content TSV writing falls back to standard csv module"""
+    import sys
+
+    # Save original clevercsv module if it exists
+    clevercsv_backup = sys.modules.get('clevercsv')
+
+    # Remove clevercsv from sys.modules
+    if 'clevercsv' in sys.modules:
+        del sys.modules['clevercsv']
+
+    # Mock the import to raise ImportError
+    def mock_import(name, *args, **kwargs):
+        if name == 'clevercsv':
+            raise ImportError("clevercsv not available")
+        return original_import(name, *args, **kwargs)
+
+    original_import = builtins.__import__
+    monkeypatch.setattr(builtins, '__import__', mock_import)
+
+    try:
+        data = [{"name": "Charlie", "score": 95}]
+        file_path = temp_dir / "test.tsv"
+
+        _save_content(data, str(file_path), file_type='tsv', keep_backup=True)
+
+        assert file_path.exists()
+    finally:
+        # Restore clevercsv module if it was there
+        if clevercsv_backup is not None:
+            sys.modules['clevercsv'] = clevercsv_backup
+        monkeypatch.undo()
