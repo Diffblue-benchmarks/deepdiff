@@ -865,5 +865,32 @@ class TestDeepHashBoolHandling:
         assert bool(dh)
 
 
+class TestDeepHashWithOptionalDependencies:
+    """Test DeepHash with optional dependencies like pandas and polars"""
+
+    def test_hash_with_polars_dataframe(self):
+        """Test DeepHash with Polars DataFrame"""
+        try:
+            import polars as pl
+        except ImportError:
+            pytest.skip("polars not installed")
+
+        # Create a simple Polars DataFrame
+        df = pl.DataFrame({
+            "a": [1, 2, 3],
+            "b": [4.0, 5.0, 6.0],
+            "c": ["x", "y", "z"]
+        })
+
+        # Hash the DataFrame
+        dh = DeepHash(df)
+
+        # Verify the DataFrame was hashed
+        assert df in dh
+        hash_val = dh[df]
+        assert isinstance(hash_val, str)
+        assert len(hash_val) > 0
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
