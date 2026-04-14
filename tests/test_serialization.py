@@ -284,6 +284,51 @@ def test_restricted_unpickler_module_not_found():
         unpickler.find_class("nonexistent", "module")
 
 
+def test_restricted_unpickler_find_class_regular_safe_class():
+    """Test _RestrictedUnpickler.find_class returns regular safe class"""
+    import io
+    data = pickle.dumps({"a": 1})
+    file_obj = io.BytesIO(data)
+    unpickler = _RestrictedUnpickler(file_obj)
+
+    # Test with a safe class that is not size-sensitive
+    cls = unpickler.find_class("builtins", "dict")
+
+    # Should return the dict class directly
+    assert cls is dict
+    assert not isinstance(cls, _SafeConstructor)
+
+
+def test_restricted_unpickler_find_class_size_sensitive_bytes():
+    """Test _RestrictedUnpickler.find_class wraps bytes with _SafeConstructor"""
+    import io
+    data = pickle.dumps({"a": 1})
+    file_obj = io.BytesIO(data)
+    unpickler = _RestrictedUnpickler(file_obj, safe_to_import={"builtins.bytes"})
+
+    # Test with bytes, which is size-sensitive
+    cls = unpickler.find_class("builtins", "bytes")
+
+    # Should return a _SafeConstructor wrapper
+    assert isinstance(cls, _SafeConstructor)
+    assert cls._wrapped is bytes
+
+
+def test_restricted_unpickler_find_class_size_sensitive_bytearray():
+    """Test _RestrictedUnpickler.find_class wraps bytearray with _SafeConstructor"""
+    import io
+    data = pickle.dumps({"a": 1})
+    file_obj = io.BytesIO(data)
+    unpickler = _RestrictedUnpickler(file_obj, safe_to_import={"builtins.bytearray"})
+
+    # Test with bytearray, which is size-sensitive
+    cls = unpickler.find_class("builtins", "bytearray")
+
+    # Should return a _SafeConstructor wrapper
+    assert isinstance(cls, _SafeConstructor)
+    assert cls._wrapped is bytearray
+
+
 def test_restricted_pickler_persistent_id():
     """Test _RestrictedPickler persistent_id"""
     import io
