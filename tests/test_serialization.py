@@ -428,24 +428,91 @@ def test_load_path_content_tsv(temp_dir):
     assert isinstance(result, list)
 
 
-@pytest.mark.skip(reason="YAML support requires pyyaml which may not be installed")
 def test_load_path_content_yaml(temp_dir):
     """Test load_path_content with YAML file"""
+    try:
+        import yaml
+    except ImportError:
+        pytest.skip("PyYAML not available")
+
     file_path = temp_dir / "test.yaml"
     file_path.write_text("name: John\nage: 30")
 
     result = load_path_content(str(file_path))
     assert result["name"] == "John"
+    assert result["age"] == 30
 
 
-@pytest.mark.skip(reason="TOML support requires tomli which may not be installed")
+def test_load_path_content_yml(temp_dir):
+    """Test load_path_content with YML file (yaml alias)"""
+    try:
+        import yaml
+    except ImportError:
+        pytest.skip("PyYAML not available")
+
+    file_path = temp_dir / "test.yml"
+    file_path.write_text("name: Jane\nage: 25\nactive: true")
+
+    result = load_path_content(str(file_path))
+    assert result["name"] == "Jane"
+    assert result["age"] == 25
+    assert result["active"] is True
+
+
 def test_load_path_content_toml(temp_dir):
     """Test load_path_content with TOML file"""
+    try:
+        import sys
+        if sys.version_info >= (3, 11):
+            import tomllib
+        else:
+            import tomli
+    except ImportError:
+        pytest.skip("tomli/tomllib not available")
+
     file_path = temp_dir / "test.toml"
     file_path.write_text('[person]\nname = "John"\nage = 30')
 
     result = load_path_content(str(file_path))
     assert result["person"]["name"] == "John"
+    assert result["person"]["age"] == 30
+
+
+def test_load_path_content_toml_explicit_type(temp_dir):
+    """Test load_path_content with TOML file and explicit file_type"""
+    try:
+        import sys
+        if sys.version_info >= (3, 11):
+            import tomllib
+        else:
+            import tomli
+    except ImportError:
+        pytest.skip("tomli/tomllib not available")
+
+    file_path = temp_dir / "config.txt"
+    file_path.write_text('title = "TOML Example"\n\n[owner]\nname = "Bob"')
+
+    result = load_path_content(str(file_path), file_type='toml')
+    assert result["title"] == "TOML Example"
+    assert result["owner"]["name"] == "Bob"
+
+
+def test_load_path_content_csv_with_clevercsv(temp_dir):
+    """Test load_path_content with CSV file using clevercsv"""
+    try:
+        import clevercsv
+    except ImportError:
+        pytest.skip("clevercsv not available")
+
+    file_path = temp_dir / "data.csv"
+    file_path.write_text("name,age,score\nAlice,28,95.5\nBob,32,87")
+
+    result = load_path_content(str(file_path))
+    assert isinstance(result, list)
+    assert len(result) == 2
+    assert result[0]["name"] == "Alice"
+    assert result[0]["age"] == 28
+    assert isinstance(result[0]["score"], float)
 
 
 def test_load_path_content_unsupported_format(temp_dir):
