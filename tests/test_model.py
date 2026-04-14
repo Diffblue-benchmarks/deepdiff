@@ -553,6 +553,224 @@ class TestDeltaResult:
         assert 'old_value' in delta['type_changes']['root[key]']
         assert 'new_value' in delta['type_changes']['root[key]']
 
+    def test_from_tree_results_with_ignore_order_true(self):
+        """Test _from_tree_results with ignore_order=True"""
+        tree = TreeResult()
+
+        # Add type changes
+        type_level = DiffLevel(t1=42, t2='hello', report_type='type_changes')
+        type_level.path = lambda force=None, use_t2=False: 'root[key1]'
+        tree['type_changes'].add(type_level)
+
+        # Add dictionary item added
+        dict_added_level = DiffLevel(t1=notpresent, t2='new_value', report_type='dictionary_item_added')
+        dict_added_level.path = lambda force=None: 'root[key2]'
+        tree['dictionary_item_added'].add(dict_added_level)
+
+        # Add dictionary item removed
+        dict_removed_level = DiffLevel(t1='old_value', t2=notpresent, report_type='dictionary_item_removed')
+        dict_removed_level.path = lambda force=None: 'root[key3]'
+        tree['dictionary_item_removed'].add(dict_removed_level)
+
+        # Add value changed
+        value_changed_level = DiffLevel(t1=10, t2=20, report_type='values_changed')
+        value_changed_level.path = lambda force=None, use_t2=False: 'root[key4]'
+        value_changed_level.additional = {}
+        tree['values_changed'].add(value_changed_level)
+
+        # Add iterable item added (for ignore_order=True path)
+        parent_level = DiffLevel(t1=[1, 2], t2=[1, 2, 3], report_type='iterable_item_added')
+        parent_level.path = lambda: 'root[list]'
+        iterable_added_level = DiffLevel(t1=notpresent, t2=3, report_type='iterable_item_added')
+        iterable_added_level.up = parent_level
+
+        def path_with_parent(force=None, get_parent_too=False):
+            if get_parent_too:
+                return ('root[list]', 2, 'root[list][2]')
+            return 'root[list][2]'
+
+        iterable_added_level.path = path_with_parent
+        tree['iterable_item_added'].add(iterable_added_level)
+
+        # Add iterable item removed (for ignore_order=True path)
+        parent_removed = DiffLevel(t1=[1, 2, 3], t2=[1, 3], report_type='iterable_item_removed')
+        parent_removed.path = lambda: 'root[list2]'
+        iterable_removed_level = DiffLevel(t1=2, t2=notpresent, report_type='iterable_item_removed')
+        iterable_removed_level.up = parent_removed
+
+        def path_removed_with_parent(force=None, get_parent_too=False):
+            if get_parent_too:
+                return ('root[list2]', 1, 'root[list2][1]')
+            return 'root[list2][1]'
+
+        iterable_removed_level.path = path_removed_with_parent
+        tree['iterable_item_removed'].add(iterable_removed_level)
+
+        # Add attribute added
+        attr_added_level = DiffLevel(t1=notpresent, t2='attr_value', report_type='attribute_added')
+        attr_added_level.path = lambda force=None: 'root.attr1'
+        tree['attribute_added'].add(attr_added_level)
+
+        # Add attribute removed
+        attr_removed_level = DiffLevel(t1='attr_value', t2=notpresent, report_type='attribute_removed')
+        attr_removed_level.path = lambda force=None: 'root.attr2'
+        tree['attribute_removed'].add(attr_removed_level)
+
+        # Add set item removed
+        set_parent = DiffLevel(t1={1, 2, 3}, t2={1, 2}, report_type='set_item_removed')
+        set_parent.path = lambda: 'root[myset]'
+        set_removed_level = DiffLevel(t1=3, t2=notpresent, report_type='set_item_removed')
+        set_removed_level.up = set_parent
+        tree['set_item_removed'].add(set_removed_level)
+
+        # Add set item added
+        set_parent_added = DiffLevel(t1={1, 2}, t2={1, 2, 3}, report_type='set_item_added')
+        set_parent_added.path = lambda: 'root[myset2]'
+        set_added_level = DiffLevel(t1=notpresent, t2=3, report_type='set_item_added')
+        set_added_level.up = set_parent_added
+        tree['set_item_added'].add(set_added_level)
+
+        # Add repetition change
+        rep_parent = DiffLevel(t1=[1, 1, 2], t2=[1, 2, 2], report_type='repetition_change')
+        rep_parent.path = lambda: 'root[replist]'
+        rep_level = DiffLevel(t1=1, t2=1, report_type='repetition_change')
+        rep_level.up = rep_parent
+
+        def rep_path(force=None, get_parent_too=False):
+            if get_parent_too:
+                return ('root[replist]', 0, 'root[replist][0]')
+            return 'root[replist][0]'
+
+        rep_level.path = rep_path
+        rep_level.additional = {'repetition': {'new_indexes': [0, 1]}}
+        tree['repetition_change'].add(rep_level)
+
+        delta = DeltaResult(tree_results=tree, ignore_order=True)
+
+        # Verify that various change types were processed
+        assert 'root[key1]' in delta['type_changes']
+        assert 'root[key2]' in delta['dictionary_item_added']
+        assert 'root[key3]' in delta['dictionary_item_removed']
+        assert 'root[key4]' in delta['values_changed']
+        assert 'root[list]' in delta['iterable_items_added_at_indexes']
+        assert 'root[list2]' in delta['iterable_items_removed_at_indexes']
+        assert 'root.attr1' in delta['attribute_added']
+        assert 'root.attr2' in delta['attribute_removed']
+
+    def test_from_tree_results_with_ignore_order_false(self):
+        """Test _from_tree_results with ignore_order=False"""
+        tree = TreeResult()
+
+        # Add type changes
+        type_level = DiffLevel(t1=42, t2='hello', report_type='type_changes')
+        type_level.path = lambda force=None, use_t2=False: 'root[key1]'
+        tree['type_changes'].add(type_level)
+
+        # Add dictionary item added
+        dict_added_level = DiffLevel(t1=notpresent, t2='new_value', report_type='dictionary_item_added')
+        dict_added_level.path = lambda force=None: 'root[key2]'
+        tree['dictionary_item_added'].add(dict_added_level)
+
+        # Add dictionary item removed
+        dict_removed_level = DiffLevel(t1='old_value', t2=notpresent, report_type='dictionary_item_removed')
+        dict_removed_level.path = lambda force=None: 'root[key3]'
+        tree['dictionary_item_removed'].add(dict_removed_level)
+
+        # Add value changed
+        value_changed_level = DiffLevel(t1=10, t2=20, report_type='values_changed')
+        value_changed_level.path = lambda force=None, use_t2=False: 'root[key4]'
+        value_changed_level.additional = {}
+        tree['values_changed'].add(value_changed_level)
+
+        # Add iterable item added (for ignore_order=False path)
+        parent_added = DiffLevel(t1=[1, 2], t2=[1, 2, 3], report_type='iterable_item_added')
+        parent_added.path = lambda force=None: 'root[list]'
+        iterable_added_level = DiffLevel(t1=notpresent, t2=3, report_type='iterable_item_added')
+        iterable_added_level.up = parent_added
+        iterable_added_level.path = lambda force=None: 'root[list][2]'
+        tree['iterable_item_added'].add(iterable_added_level)
+
+        # Add iterable item removed (for ignore_order=False path)
+        parent_removed = DiffLevel(t1=[1, 2, 3], t2=[1, 3], report_type='iterable_item_removed')
+        parent_removed.path = lambda force=None: 'root[list2]'
+        iterable_removed_level = DiffLevel(t1=2, t2=notpresent, report_type='iterable_item_removed')
+        iterable_removed_level.up = parent_removed
+        iterable_removed_level.path = lambda force=None: 'root[list2][1]'
+        tree['iterable_item_removed'].add(iterable_removed_level)
+
+        # Add iterable item moved
+        parent_moved = DiffLevel(t1=[1, 2], t2=[2, 1], report_type='iterable_item_moved')
+        parent_moved.path = lambda force=None, reporting_move=False: 'root[list3]'
+        moved_level = DiffLevel(t1=1, t2=1, report_type='iterable_item_moved')
+        moved_level.up = parent_moved
+        moved_level.path = lambda force=None, use_t2=False, reporting_move=False: 'root[list3][0]'
+        tree['iterable_item_moved'].add(moved_level)
+
+        # Add attribute added
+        attr_added_level = DiffLevel(t1=notpresent, t2='attr_value', report_type='attribute_added')
+        attr_added_level.path = lambda force=None: 'root.attr1'
+        tree['attribute_added'].add(attr_added_level)
+
+        # Add attribute removed
+        attr_removed_level = DiffLevel(t1='attr_value', t2=notpresent, report_type='attribute_removed')
+        attr_removed_level.path = lambda force=None: 'root.attr2'
+        tree['attribute_removed'].add(attr_removed_level)
+
+        # Add set item removed
+        set_parent = DiffLevel(t1={1, 2, 3}, t2={1, 2}, report_type='set_item_removed')
+        set_parent.path = lambda: 'root[myset]'
+        set_removed_level = DiffLevel(t1=3, t2=notpresent, report_type='set_item_removed')
+        set_removed_level.up = set_parent
+        tree['set_item_removed'].add(set_removed_level)
+
+        # Add set item added
+        set_parent_added = DiffLevel(t1={1, 2}, t2={1, 2, 3}, report_type='set_item_added')
+        set_parent_added.path = lambda: 'root[myset2]'
+        set_added_level = DiffLevel(t1=notpresent, t2=3, report_type='set_item_added')
+        set_added_level.up = set_parent_added
+        tree['set_item_added'].add(set_added_level)
+
+        # Add repetition change
+        rep_parent = DiffLevel(t1=[1, 1, 2], t2=[1, 2, 2], report_type='repetition_change')
+        rep_parent.path = lambda: 'root[replist]'
+        rep_level = DiffLevel(t1=1, t2=1, report_type='repetition_change')
+        rep_level.up = rep_parent
+
+        def rep_path(force=None, get_parent_too=False):
+            if get_parent_too:
+                return ('root[replist]', 0, 'root[replist][0]')
+            return 'root[replist][0]'
+
+        rep_level.path = rep_path
+        rep_level.additional = {'repetition': {'new_indexes': [0, 1]}}
+        tree['repetition_change'].add(rep_level)
+
+        delta = DeltaResult(tree_results=tree, ignore_order=False)
+
+        # Verify that various change types were processed
+        assert 'root[key1]' in delta['type_changes']
+        assert 'root[key2]' in delta['dictionary_item_added']
+        assert 'root[key3]' in delta['dictionary_item_removed']
+        assert 'root[key4]' in delta['values_changed']
+        assert 'root[list][2]' in delta['iterable_item_added']
+        assert 'root[list2][1]' in delta['iterable_item_removed']
+        assert 'root[list3][0]' in delta['iterable_item_moved']
+        assert 'root.attr1' in delta['attribute_added']
+        assert 'root.attr2' in delta['attribute_removed']
+
+    def test_from_tree_results_minimal_tree(self):
+        """Test _from_tree_results with minimal tree containing only type changes"""
+        tree = TreeResult()
+
+        # Add only a type change to test minimal execution path
+        type_level = DiffLevel(t1=42, t2='hello', report_type='type_changes')
+        type_level.path = lambda force=None, use_t2=False: 'root[key]'
+        tree['type_changes'].add(type_level)
+
+        delta = DeltaResult(tree_results=tree, ignore_order=False)
+
+        assert 'root[key]' in delta['type_changes']
+
 
 class TestDiffLevel:
     """Test DiffLevel class"""
