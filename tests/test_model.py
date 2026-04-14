@@ -2,7 +2,8 @@ import pytest
 from deepdiff.model import (
     ResultDict, TreeResult, TextResult, DeltaResult, DiffLevel,
     ChildRelationship, DictRelationship, AttributeRelationship,
-    NonSubscriptableIterableRelationship, FORCE_DEFAULT
+    NonSubscriptableIterableRelationship, SubscriptableIterableRelationship,
+    FORCE_DEFAULT
 )
 from deepdiff.helper import SetOrdered, notpresent, RemapDict
 
@@ -683,6 +684,83 @@ class TestDiffLevel:
         assert copied.t1 == child.t1
         assert copied.t2 == child.t2
         assert copied is not child
+
+    def test_path_cached_with_get_parent_too(self):
+        """Test that path returns cached result when get_parent_too=True"""
+        root = DiffLevel(t1={'a': {'b': 1}}, t2={'a': {'b': 2}})
+        middle = DiffLevel(t1={'b': 1}, t2={'b': 2})
+        leaf = DiffLevel(t1=1, t2=2)
+        root.down = middle
+        middle.down = leaf
+        root.t1_child_rel = ChildRelationship.create(DictRelationship, root.t1, middle.t1, 'a')
+        middle.t1_child_rel = ChildRelationship.create(DictRelationship, middle.t1, leaf.t1, 'b')
+
+        # First call to populate cache
+        parent1, param1, path1 = leaf.path(get_parent_too=True)
+        # Second call should return cached result (lines 720-721)
+        parent2, param2, path2 = leaf.path(get_parent_too=True)
+
+        assert parent1 == parent2
+        assert param1 == param2
+        assert path1 == path2
+        assert param1 == 'b'
+
+    def test_path_with_moved_item(self):
+        """Test path when level has moved flag set"""
+        root = DiffLevel(t1=[1, 2], t2=[2, 1])
+        child = DiffLevel(t1=1, t2=1)
+        root.down = child
+
+        # Set up child relationships with different params
+        root.t1_child_rel = ChildRelationship.create(SubscriptableIterableRelationship, root.t1, child.t1, 0)
+        root.t2_child_rel = ChildRelationship.create(SubscriptableIterableRelationship, root.t2, child.t2, 1)
+
+        # Mark the root level as moved (line 740 tests level_use_t2 = not use_t2)
+        root.additional['moved'] = True
+
+        # When reporting_move=False and use_t2=False, should swap to use t2
+        path = child.path(use_t2=False, reporting_move=False)
+        # Should use t2_child_rel due to moved flag
+        assert path == 'root[1]'
+
+    def test_path_use_t2_true_prefers_t2_child_rel(self):
+        """Test that path prefers t2_child_rel when use_t2=True"""
+        root = DiffLevel(t1={'old': 1}, t2={'new': 2})
+        child = DiffLevel(t1=1, t2=2)
+        root.down = child
+
+        # Only set t2_child_rel
+        root.t2_child_rel = ChildRelationship.create(DictRelationship, root.t2, child.t2, 'new')
+
+        # With use_t2=True, should use t2_child_rel (line 745)
+        path = child.path(use_t2=True)
+        assert path == "root['new']"
+
+    def test_path_with_no_child_rel(self):
+        """Test path when both t1_child_rel and t2_child_rel are None"""
+        root = DiffLevel(t1={'a': 1}, t2={'a': 2})
+        child = DiffLevel(t1=1, t2=2)
+        root.down = child
+
+        # Don't set any child relationships
+        # Path should break early when next_rel is None (line 751)
+        path = child.path()
+        assert path == 'root'
+
+    def test_path_unrepresentable_as_string(self):
+        """Test path when relationship is not representable as string"""
+        root = DiffLevel(t1={1, 2, 3}, t2={1, 2, 3, 4})
+        child = DiffLevel(t1=notpresent, t2=4)
+        root.down = child
+
+        # Use NonSubscriptableIterableRelationship which returns None for get_param_repr
+        root.t2_child_rel = ChildRelationship.create(
+            NonSubscriptableIterableRelationship, root.t2, child.t2, 0
+        )
+
+        # Should return None when path is not representable (lines 762-763)
+        path = child.path(force=None)
+        assert path is None
 
 
 class TestChildRelationship:
