@@ -455,3 +455,255 @@ class TestDistanceMixin:
         mixin = DistanceMixin()
         with pytest.raises(RuntimeError, match="Distance calculation can not happen once the cache is purged"):
             mixin._DistanceMixin__get_item_rough_length([1, 2, 3])
+
+
+class TestPrecalculateNumpyArraysDistance:
+    """Test _precalculate_numpy_arrays_distance method"""
+
+    def test_returns_none_for_multidimensional_arrays(self):
+        """Test early return when items are numpy arrays or lists (multi-dimensional)"""
+        from deepdiff.helper import IndexedHash
+
+        # Create a DeepDiff instance to get proper setup
+        diff = DeepDiff([1, 2], [3, 4], ignore_order=True, cache_purge_level=0)
+
+        # Mock hashtables with 2D arrays
+        hashes_added = {'hash1', 'hash2'}
+        hashes_removed = {'hash3', 'hash4'}
+
+        t2_hashtable = {
+            'hash1': IndexedHash(indexes=[0], item=np.array([1, 2])),
+            'hash2': IndexedHash(indexes=[1], item=np.array([3, 4]))
+        }
+        t1_hashtable = {
+            'hash3': IndexedHash(indexes=[0], item=np.array([5, 6])),
+            'hash4': IndexedHash(indexes=[1], item=np.array([7, 8]))
+        }
+
+        result = diff._precalculate_numpy_arrays_distance(
+            hashes_added, hashes_removed, t1_hashtable, t2_hashtable, None
+        )
+
+        # Should return None for multi-dimensional arrays
+        assert result is None
+
+    def test_returns_none_for_list_items(self):
+        """Test early return when items are lists (treated as multi-dimensional)"""
+        from deepdiff.helper import IndexedHash
+
+        diff = DeepDiff([1, 2], [3, 4], ignore_order=True, cache_purge_level=0)
+
+        hashes_added = {'hash1'}
+        hashes_removed = {'hash2'}
+
+        t2_hashtable = {
+            'hash1': IndexedHash(indexes=[0], item=[1, 2, 3])
+        }
+        t1_hashtable = {
+            'hash2': IndexedHash(indexes=[0], item=[4, 5, 6])
+        }
+
+        result = diff._precalculate_numpy_arrays_distance(
+            hashes_added, hashes_removed, t1_hashtable, t2_hashtable, None
+        )
+
+        assert result is None
+
+    def test_calculates_distances_with_explicit_type(self):
+        """Test distance calculation when _original_type is provided"""
+        from deepdiff.helper import IndexedHash
+
+        diff = DeepDiff([1, 2], [3, 4], ignore_order=True, cache_purge_level=0)
+
+        hashes_added = {'hash1', 'hash2'}
+        hashes_removed = {'hash3', 'hash4'}
+
+        # Scalar numeric items
+        t2_hashtable = {
+            'hash1': IndexedHash(indexes=[0], item=10),
+            'hash2': IndexedHash(indexes=[1], item=20)
+        }
+        t1_hashtable = {
+            'hash3': IndexedHash(indexes=[0], item=15),
+            'hash4': IndexedHash(indexes=[1], item=25)
+        }
+
+        result = diff._precalculate_numpy_arrays_distance(
+            hashes_added, hashes_removed, t1_hashtable, t2_hashtable, np.int64
+        )
+
+        # Should return a dictionary with distance calculations
+        assert result is not None
+        assert isinstance(result, dict)
+        assert 'hash1--hash3' in result
+        assert 'hash1--hash4' in result
+        assert 'hash2--hash3' in result
+        assert 'hash2--hash4' in result
+        # All distances should be between 0 and cutoff_distance_for_pairs
+        for distance in result.values():
+            assert 0 <= distance <= diff.cutoff_distance_for_pairs
+
+    def test_calculates_distances_with_inferred_type(self):
+        """Test distance calculation when _original_type needs to be inferred"""
+        from deepdiff.helper import IndexedHash
+
+        diff = DeepDiff([1, 2], [3, 4], ignore_order=True, cache_purge_level=0)
+
+        hashes_added = {'hash1', 'hash2'}
+        hashes_removed = {'hash3'}
+
+        # Homogeneous numeric items that can be converted to numpy arrays
+        t2_hashtable = {
+            'hash1': IndexedHash(indexes=[0], item=5),
+            'hash2': IndexedHash(indexes=[1], item=10)
+        }
+        t1_hashtable = {
+            'hash3': IndexedHash(indexes=[0], item=7)
+        }
+
+        result = diff._precalculate_numpy_arrays_distance(
+            hashes_added, hashes_removed, t1_hashtable, t2_hashtable, None
+        )
+
+        # Should successfully infer type and calculate distances
+        assert result is not None
+        assert isinstance(result, dict)
+        assert 'hash1--hash3' in result
+        assert 'hash2--hash3' in result
+        assert all(0 <= d <= diff.cutoff_distance_for_pairs for d in result.values())
+
+    def test_returns_none_for_incompatible_types(self):
+        """Test returns None when no compatible numpy type can be determined"""
+        from deepdiff.helper import IndexedHash
+
+        diff = DeepDiff([1, 2], [3, 4], ignore_order=True, cache_purge_level=0)
+
+        hashes_added = {'hash1'}
+        hashes_removed = {'hash2'}
+
+        # Items with incompatible types for numpy conversion
+        t2_hashtable = {
+            'hash1': IndexedHash(indexes=[0], item="string")
+        }
+        t1_hashtable = {
+            'hash2': IndexedHash(indexes=[0], item=123)
+        }
+
+        result = diff._precalculate_numpy_arrays_distance(
+            hashes_added, hashes_removed, t1_hashtable, t2_hashtable, None
+        )
+
+        # Should return None when types are incompatible
+        assert result is None
+
+    def test_calculates_distances_with_float_types(self):
+        """Test distance calculation with float values"""
+        from deepdiff.helper import IndexedHash
+
+        diff = DeepDiff([1.0, 2.0], [3.0, 4.0], ignore_order=True, cache_purge_level=0)
+
+        hashes_added = {'hash1', 'hash2'}
+        hashes_removed = {'hash3'}
+
+        t2_hashtable = {
+            'hash1': IndexedHash(indexes=[0], item=1.5),
+            'hash2': IndexedHash(indexes=[1], item=2.5)
+        }
+        t1_hashtable = {
+            'hash3': IndexedHash(indexes=[0], item=2.0)
+        }
+
+        result = diff._precalculate_numpy_arrays_distance(
+            hashes_added, hashes_removed, t1_hashtable, t2_hashtable, None
+        )
+
+        assert result is not None
+        assert isinstance(result, dict)
+        assert len(result) == 2
+        # Verify distance calculations exist
+        assert 'hash1--hash3' in result
+        assert 'hash2--hash3' in result
+
+    def test_uses_log_scale_when_enabled(self):
+        """Test distance calculation uses log scale when configured"""
+        from deepdiff.helper import IndexedHash
+
+        diff = DeepDiff([10, 20], [11, 21], ignore_order=True, cache_purge_level=0)
+        diff.use_log_scale = True
+        diff.log_scale_similarity_threshold = 0.1
+
+        hashes_added = {'hash1'}
+        hashes_removed = {'hash2'}
+
+        t2_hashtable = {
+            'hash1': IndexedHash(indexes=[0], item=100)
+        }
+        t1_hashtable = {
+            'hash2': IndexedHash(indexes=[0], item=110)
+        }
+
+        result = diff._precalculate_numpy_arrays_distance(
+            hashes_added, hashes_removed, t1_hashtable, t2_hashtable, None
+        )
+
+        # Should calculate with log scale
+        assert result is not None
+        assert 'hash1--hash2' in result
+
+    def test_respects_cutoff_distance(self):
+        """Test that calculated distances respect the cutoff_distance_for_pairs setting"""
+        from deepdiff.helper import IndexedHash
+
+        diff = DeepDiff([1, 2], [3, 4], ignore_order=True, cache_purge_level=0)
+        diff.cutoff_distance_for_pairs = 0.5
+
+        hashes_added = {'hash1'}
+        hashes_removed = {'hash2'}
+
+        t2_hashtable = {
+            'hash1': IndexedHash(indexes=[0], item=100)
+        }
+        t1_hashtable = {
+            'hash2': IndexedHash(indexes=[0], item=200)
+        }
+
+        result = diff._precalculate_numpy_arrays_distance(
+            hashes_added, hashes_removed, t1_hashtable, t2_hashtable, None
+        )
+
+        assert result is not None
+        # Distance should not exceed the cutoff
+        for distance in result.values():
+            assert distance <= 0.5
+
+    def test_handles_multiple_hash_pairs(self):
+        """Test correct iteration over all hash pairs"""
+        from deepdiff.helper import IndexedHash
+
+        diff = DeepDiff([1, 2, 3], [4, 5, 6], ignore_order=True, cache_purge_level=0)
+
+        hashes_added = {'hash1', 'hash2', 'hash3'}
+        hashes_removed = {'hash4', 'hash5'}
+
+        t2_hashtable = {
+            'hash1': IndexedHash(indexes=[0], item=1),
+            'hash2': IndexedHash(indexes=[1], item=2),
+            'hash3': IndexedHash(indexes=[2], item=3)
+        }
+        t1_hashtable = {
+            'hash4': IndexedHash(indexes=[0], item=4),
+            'hash5': IndexedHash(indexes=[1], item=5)
+        }
+
+        result = diff._precalculate_numpy_arrays_distance(
+            hashes_added, hashes_removed, t1_hashtable, t2_hashtable, None
+        )
+
+        assert result is not None
+        # Should have 3 x 2 = 6 distance calculations
+        assert len(result) == 6
+        # Verify all expected pairs exist
+        for added in hashes_added:
+            for removed in hashes_removed:
+                key = f"{added}--{removed}"
+                assert key in result
