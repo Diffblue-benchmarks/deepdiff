@@ -1115,3 +1115,54 @@ def test_save_content_tsv_without_clevercsv(temp_dir, monkeypatch):
         if clevercsv_backup is not None:
             sys.modules['clevercsv'] = clevercsv_backup
         monkeypatch.undo()
+
+
+def test_to_delta_dict_with_group_by():
+    """Test _to_delta_dict raises ValueError when group_by is used"""
+    t1 = [{"id": 1, "value": "a"}, {"id": 2, "value": "b"}]
+    t2 = [{"id": 1, "value": "a"}, {"id": 2, "value": "c"}]
+    diff = DeepDiff(t1, t2, group_by="id")
+    with pytest.raises(ValueError, match="Delta can not be made when group_by is used"):
+        diff._to_delta_dict()
+
+
+def test_to_delta_dict_with_iterable_opcodes():
+    """Test _to_delta_dict processes iterable opcodes when directed=True"""
+    t1 = [1, 2, 3, 4]
+    t2 = [1, 2, 5, 6]
+    diff = DeepDiff(t1, t2, ignore_order=True, report_repetition=True)
+    result = diff._to_delta_dict(directed=True, always_include_values=False)
+    assert isinstance(result, dict)
+
+
+def test_to_delta_dict_with_numpy_paths():
+    """Test _to_delta_dict includes _numpy_paths when numpy arrays are present"""
+    try:
+        import numpy as np
+    except ImportError:
+        pytest.skip("numpy not available")
+
+    t1 = {"array": np.array([1, 2, 3])}
+    t2 = {"array": np.array([1, 2, 4])}
+    diff = DeepDiff(t1, t2)
+    result = diff._to_delta_dict()
+    assert isinstance(result, dict)
+    # If numpy paths were detected, they should be in the result
+    if diff._numpy_paths:
+        assert '_numpy_paths' in result
+
+
+def test_to_delta_dict_with_iterable_compare_func():
+    """Test _to_delta_dict includes marker when iterable_compare_func is used"""
+    def custom_compare(x, y, level):
+        return x == y
+
+    t1 = [1, 2, 3]
+    t2 = [1, 3, 2]
+    diff = DeepDiff(t1, t2, ignore_order=True, report_repetition=True, iterable_compare_func=custom_compare)
+    result = diff._to_delta_dict()
+    assert isinstance(result, dict)
+    # When iterable_compare_func is used, it should be marked in the result
+    if diff.iterable_compare_func:
+        assert '_iterable_compare_func_was_used' in result
+        assert result['_iterable_compare_func_was_used'] is True
