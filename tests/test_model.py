@@ -412,6 +412,110 @@ class TestTextResult:
         result_str = next(iter(text['set_item_removed']))
         assert "'world'" in result_str
 
+    def test_from_tree_results_comprehensive_coverage(self):
+        """Test _from_tree_results with all change types to ensure all internal methods are called"""
+        tree = TreeResult()
+
+        # Add type_changes (line 144)
+        type_level = DiffLevel(t1=42, t2='hello', report_type='type_changes')
+        type_level.path = lambda force=None, use_t2=False: 'root[type_key]'
+        tree['type_changes'].add(type_level)
+
+        # Add dictionary_item_added (line 145)
+        dict_added_level = DiffLevel(t1=notpresent, t2='new_value', report_type='dictionary_item_added')
+        dict_added_level.path = lambda force=None: 'root[dict_added]'
+        tree['dictionary_item_added'].add(dict_added_level)
+
+        # Add dictionary_item_removed (line 146)
+        dict_removed_level = DiffLevel(t1='old_value', t2=notpresent, report_type='dictionary_item_removed')
+        dict_removed_level.path = lambda force=None: 'root[dict_removed]'
+        tree['dictionary_item_removed'].add(dict_removed_level)
+
+        # Add values_changed (line 147)
+        value_changed_level = DiffLevel(t1=10, t2=20, report_type='values_changed')
+        value_changed_level.path = lambda force=None, use_t2=False: 'root[value_key]'
+        value_changed_level.additional = {}
+        tree['values_changed'].add(value_changed_level)
+
+        # Add unprocessed (line 148)
+        unprocessed_level = DiffLevel(t1='val1', t2='val2', report_type='unprocessed')
+        unprocessed_level.path = lambda force=None: 'root[unproc]'
+        tree['unprocessed'].add(unprocessed_level)
+
+        # Add iterable_item_added (line 149)
+        iterable_added_level = DiffLevel(t1=notpresent, t2='added_item', report_type='iterable_item_added')
+        iterable_added_level.path = lambda force=None: 'root[list][0]'
+        tree['iterable_item_added'].add(iterable_added_level)
+
+        # Add iterable_item_removed (line 150)
+        iterable_removed_level = DiffLevel(t1='removed_item', t2=notpresent, report_type='iterable_item_removed')
+        iterable_removed_level.path = lambda force=None: 'root[list][1]'
+        tree['iterable_item_removed'].add(iterable_removed_level)
+
+        # Add iterable_item_moved (line 151) - requires verbose_level > 1
+        moved_level = DiffLevel(t1='moved_value', t2='moved_value', report_type='iterable_item_moved')
+        moved_level.path = lambda force=None, use_t2=False, reporting_move=False: 'root[list][2]'
+        tree['iterable_item_moved'].add(moved_level)
+
+        # Add attribute_added (line 152)
+        attr_added_level = DiffLevel(t1=notpresent, t2='attr_value', report_type='attribute_added')
+        attr_added_level.path = lambda force=None: 'root.new_attr'
+        tree['attribute_added'].add(attr_added_level)
+
+        # Add attribute_removed (line 153)
+        attr_removed_level = DiffLevel(t1='attr_value', t2=notpresent, report_type='attribute_removed')
+        attr_removed_level.path = lambda force=None: 'root.old_attr'
+        tree['attribute_removed'].add(attr_removed_level)
+
+        # Add set_item_removed (line 154)
+        set_removed_parent = DiffLevel(t1={1, 2, 3}, t2={1, 2}, report_type='set_item_removed')
+        set_removed_parent.path = lambda: 'root[my_set]'
+        set_removed_level = DiffLevel(t1=3, t2=notpresent, report_type='set_item_removed')
+        set_removed_level.up = set_removed_parent
+        tree['set_item_removed'].add(set_removed_level)
+
+        # Add set_item_added (line 155)
+        set_added_parent = DiffLevel(t1={1, 2}, t2={1, 2, 3}, report_type='set_item_added')
+        set_added_parent.path = lambda: 'root[my_set2]'
+        set_added_level = DiffLevel(t1=notpresent, t2=4, report_type='set_item_added')
+        set_added_level.up = set_added_parent
+        tree['set_item_added'].add(set_added_level)
+
+        # Add repetition_change (line 156)
+        rep_level = DiffLevel(t1='rep_value', t2='rep_value', report_type='repetition_change')
+        rep_level.path = lambda force=None: 'root[rep_key]'
+        rep_level.additional = {'repetition': {'old_repeat': 2, 'new_repeat': 1}}
+        tree['repetition_change'].add(rep_level)
+
+        # Add deep_distance (line 157)
+        tree['deep_distance'] = 10
+
+        # Add custom_results (line 158)
+        custom_level = DiffLevel(t1='custom1', t2='custom2', report_type='custom_type')
+        custom_level.path = lambda force=None: 'root[custom]'
+        custom_level.additional = {'__internal:custom:extra_info': {'custom': 'data'}}
+        tree['custom_type'] = SetOrdered([custom_level])
+
+        # Create TextResult with verbose_level > 1 to ensure iterable_item_moved is processed
+        text = TextResult(tree_results=tree, verbose_level=2)
+
+        # Verify all changes were processed
+        assert 'root[type_key]' in text['type_changes']
+        assert 'root[dict_added]' in text['dictionary_item_added']
+        assert 'root[dict_removed]' in text['dictionary_item_removed']
+        assert 'root[value_key]' in text['values_changed']
+        assert len(text['unprocessed']) > 0
+        assert 'root[list][0]' in text['iterable_item_added']
+        assert 'root[list][1]' in text['iterable_item_removed']
+        assert 'root[list][2]' in text['iterable_item_moved']
+        assert 'root.new_attr' in text['attribute_added']
+        assert 'root.old_attr' in text['attribute_removed']
+        assert len(text['set_item_removed']) > 0
+        assert len(text['set_item_added']) > 0
+        assert 'root[rep_key]' in text['repetition_change']
+        assert text['deep_distance'] == 10
+        assert 'custom_type' in text
+
 
 class TestDeltaResult:
     """Test DeltaResult class"""
