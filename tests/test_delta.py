@@ -971,6 +971,41 @@ class TestDeltaSortComparison:
         key = Delta._sort_key_for_item_added(("root['a'][0]", "value"))
         assert isinstance(key, list)
 
+    def test_sort_comparison_mixed_int_str_less(self):
+        # root[0] -> path [0] (int), root['a'] -> path ['a'] (str)
+        # [0] < ['a'] raises TypeError; falls into except block
+        # str(0)="0" < str('a')="a", returns -1
+        result = Delta._sort_comparison(("root[0]", 1), ("root['a']", 2))
+        assert result == -1
+
+    def test_sort_comparison_mixed_str_int_greater(self):
+        # root['b'] -> path ['b'] (str), root[0] -> path [0] (int)
+        # ['b'] < [0] raises TypeError; falls into except block
+        # str('b')="b" > str(0)="0", returns 1
+        result = Delta._sort_comparison(("root['b']", 1), ("root[0]", 2))
+        assert result == 1
+
+    def test_sort_comparison_left_longer_mixed_types(self):
+        # root[0]['key'] -> path [0, 'key'], root['a'] -> path ['a']
+        # Mixed comparison raises TypeError; left_path truncated to [0]
+        # str(0)="0" < str('a')="a", returns -1
+        result = Delta._sort_comparison(("root[0]['key']", 1), ("root['a']", 2))
+        assert result == -1
+
+    def test_sort_comparison_right_longer_mixed_types(self):
+        # root['b'] -> path ['b'], root[0]['key'] -> path [0, 'key']
+        # Mixed comparison raises TypeError; right_path truncated to [0]
+        # str('b')="b" > str(0)="0", returns 1
+        result = Delta._sort_comparison(("root['b']", 1), ("root[0]['key']", 2))
+        assert result == 1
+
+    def test_sort_comparison_equal_when_stringified(self):
+        # root[1] -> path [1] (int), root['1'] -> path ['1'] (str)
+        # [1] < ['1'] raises TypeError; falls into except block
+        # str(1)='1' == str('1')='1', loop ends without returning, returns 0
+        result = Delta._sort_comparison(("root[1]", 1), ("root['1']", 2))
+        assert result == 0
+
 
 # ---------------------------------------------------------------------------
 # TestDeltaForceMode
