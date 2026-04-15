@@ -1149,3 +1149,36 @@ class TestGetMostInCommonPairs:
         result = DeepDiff(a, b, ignore_order=True)
         # Must complete without RecursionError; changes between a and b are detected
         assert result is not None
+
+
+# ─── DeepDiff._get_rough_distance_of_hashed_objs ────────────────────────────
+
+class TestGetRoughDistanceOfHashedObjs:
+    """Tests for uncovered lines in _get_rough_distance_of_hashed_objs (lines 1212-1215, 1230)."""
+
+    def test_cache_enabled_miss_then_store(self):
+        # Lines 1212, 1213, 1230: cache_size > 0 enables DISTANCE_CACHE_ENABLED.
+        # With shared items (alice), ratio < 0.7 so get_pairs=True; _get_rough_distance_of_hashed_objs
+        # is called (no numpy shortcut for dicts), cache_key is computed (1212), checked as miss
+        # (1213 → False), and the computed distance is stored (1230).
+        t1 = [{'name': 'alice', 'age': 30}, {'name': 'bob', 'age': 25}, {'name': 'charlie', 'age': 35}]
+        t2 = [{'name': 'alice', 'age': 30}, {'name': 'bob', 'age': 26}, {'name': 'charlie', 'age': 36}]
+        result = DeepDiff(t1, t2, ignore_order=True, cache_size=500)
+        assert result is not None
+        assert 'values_changed' in result
+
+    def test_cache_enabled_hit_on_repeated_sublist(self):
+        # Lines 1213, 1214, 1215: same unhashable pair appears under two dict keys, so the
+        # distance is computed once (cache miss → stored at 1230), then retrieved on the
+        # second key (cache hit: 1213 True → 1214 increment → 1215 get).
+        t1 = {
+            'group1': [{'name': 'alice', 'age': 30}, {'name': 'bob', 'age': 25}, {'name': 'charlie', 'age': 35}],
+            'group2': [{'name': 'alice', 'age': 30}, {'name': 'bob', 'age': 25}, {'name': 'charlie', 'age': 35}],
+        }
+        t2 = {
+            'group1': [{'name': 'alice', 'age': 30}, {'name': 'bob', 'age': 26}, {'name': 'charlie', 'age': 36}],
+            'group2': [{'name': 'alice', 'age': 30}, {'name': 'bob', 'age': 26}, {'name': 'charlie', 'age': 36}],
+        }
+        result = DeepDiff(t1, t2, ignore_order=True, cache_size=500)
+        assert result is not None
+        assert 'values_changed' in result
