@@ -1182,3 +1182,43 @@ class TestGetRoughDistanceOfHashedObjs:
         result = DeepDiff(t1, t2, ignore_order=True, cache_size=500)
         assert result is not None
         assert 'values_changed' in result
+
+
+# ─── DeepDiff._get_distance_cache_key ────────────────────────────────────────
+
+class TestGetDistanceCacheKey:
+    """Tests for _get_distance_cache_key (lines 1196, 1197, 1200-1205)."""
+
+    def test_string_hashes_ordering_added_greater(self):
+        # Line 1196: added_hash > removed_hash so key1=added, key2=removed
+        # Lines 1202-1204: isinstance(key1, str) branch encodes to bytes
+        result = DeepDiff._get_distance_cache_key.__wrapped__('zzz', 'aaa')
+        assert result == b'zzz' + b'--' + b'aaa' + b'dc'
+
+    def test_string_hashes_ordering_removed_greater(self):
+        # Line 1196: added_hash < removed_hash so key1=removed, key2=added (swap)
+        # Lines 1202-1204: isinstance(key1, str) branch encodes to bytes
+        result = DeepDiff._get_distance_cache_key.__wrapped__('aaa', 'zzz')
+        assert result == b'zzz' + b'--' + b'aaa' + b'dc'
+
+    def test_integer_hashes_converted_to_hex(self):
+        # Line 1196: ordering applied to ints
+        # Lines 1200-1201: isinstance(key1, int) → hex-encode both keys
+        high = 0xFF00
+        low = 0x0011
+        result = DeepDiff._get_distance_cache_key.__wrapped__(high, low)
+        assert result == hex(high).encode('utf-8') + b'--' + hex(low).encode('utf-8') + b'dc'
+
+    def test_integer_hashes_ordering_reversed(self):
+        # Line 1196: when added_hash < removed_hash, keys are swapped before int branch
+        low = 0x0011
+        high = 0xFF00
+        result = DeepDiff._get_distance_cache_key.__wrapped__(low, high)
+        assert result == hex(high).encode('utf-8') + b'--' + hex(low).encode('utf-8') + b'dc'
+
+    def test_bytes_hashes_returned_directly(self):
+        # Line 1196: bytes compared; neither int nor str branch taken (falls to line 1205)
+        b1 = b'zzzz'
+        b2 = b'aaaa'
+        result = DeepDiff._get_distance_cache_key.__wrapped__(b1, b2)
+        assert result == b'zzzz' + b'--' + b'aaaa' + b'dc'
