@@ -75,6 +75,7 @@ test = [
   "pytest~=9.0.2",
   "pytest-benchmark~=5.2.3",
   "pytest-cov~=7.1.0",
+  "pytest-mock~=3.14.0",
   "python-dotenv~=1.2.2",
 ]
 optimize = [
