@@ -558,6 +558,163 @@ class TestDeltaFlatRows:
         rows = delta.to_flat_rows()
         assert len(rows) > 0
 
+    def test_to_flat_rows_iterable_opcodes(self):
+        # _iterable_opcodes is produced by ordered list changes; covers lines 1169-1170
+        t1 = ['a', 'b', 'c']
+        t2 = ['a', 'c', 'b', 'd']
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        assert '_iterable_opcodes' in delta.diff
+        rows = delta.to_flat_rows()
+        assert any(r.action == 'values_changed' for r in rows)
+
+    def test_to_flat_rows_iterable_opcodes_include_action_in_path(self):
+        # _iterable_opcodes with include_action_in_path=True
+        t1 = ['a', 'b', 'c']
+        t2 = ['a', 'c', 'b', 'd']
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        rows = delta.to_flat_rows(include_action_in_path=True)
+        assert len(rows) > 0
+
+    def test_to_flat_rows_skips_underscore_actions(self):
+        # Actions starting with '_' (except '_iterable_opcodes') should be skipped (line 1172)
+        delta = Delta({'_delta_index_ids': {'root': [1, 2]}, 'values_changed': {"root['a']": {'new_value': 2}}})
+        rows = delta.to_flat_rows()
+        assert len(rows) == 1
+        assert rows[0].action == 'values_changed'
+
+    def test_to_flat_rows_iterable_items_added_include_action_in_path(self):
+        # iterable_items_added_at_indexes with include_action_in_path=True (line 1180)
+        t1 = [1, 2, 3]
+        t2 = [1, 2, 3, 4]
+        diff = DeepDiff(t1, t2, ignore_order=True, report_repetition=True)
+        delta = Delta(diff, always_include_values=True)
+        rows = delta.to_flat_rows(include_action_in_path=True)
+        assert len(rows) == 1
+        assert rows[0].action == 'unordered_iterable_item_added'
+        # Path element should include (index, 'GET') tuple
+        assert rows[0].path[-1] == (3, 'GET')
+
+    def test_to_flat_rows_iterable_items_removed_include_action_in_path(self):
+        # iterable_items_removed_at_indexes with include_action_in_path=True (line 1180)
+        t1 = [1, 2, 3, 4]
+        t2 = [1, 2, 3]
+        diff = DeepDiff(t1, t2, ignore_order=True, report_repetition=True)
+        delta = Delta(diff, always_include_values=True)
+        rows = delta.to_flat_rows(include_action_in_path=True)
+        assert len(rows) == 1
+        assert rows[0].action == 'unordered_iterable_item_removed'
+        assert rows[0].path[-1] == (3, 'GET')
+
+    def test_to_flat_rows_iterable_items_added_no_report_type_changes(self):
+        # iterable_items_added_at_indexes with report_type_changes=False (line 1186)
+        t1 = [1, 2, 3]
+        t2 = [1, 2, 3, 4]
+        diff = DeepDiff(t1, t2, ignore_order=True, report_repetition=True)
+        delta = Delta(diff, always_include_values=True)
+        rows = delta.to_flat_rows(report_type_changes=False)
+        assert len(rows) == 1
+        assert rows[0].action == 'unordered_iterable_item_added'
+        # When report_type_changes=False, no real type is set (default 'unknown___')
+        assert rows[0].type == 'unknown___'
+
+    def test_to_flat_rows_set_items_no_report_type_changes(self):
+        # set_item_added/removed with report_type_changes=False (line 1195)
+        t1 = {'s': {1, 2}}
+        t2 = {'s': {1, 2, 3}}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, always_include_values=True)
+        rows = delta.to_flat_rows(report_type_changes=False)
+        assert len(rows) == 1
+        assert rows[0].action == 'set_item_added'
+        assert rows[0].value == 3
+
+    def test_to_flat_rows_dict_item_added_dict_value_len1(self):
+        # dictionary_item_added where value is dict with len==1 (lines 1201-1203)
+        t1 = {}
+        t2 = {'a': {'x': 1}}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        rows = delta.to_flat_rows()
+        assert len(rows) == 1
+        assert rows[0].action == 'dictionary_item_added'
+        assert rows[0].path == ['a', 'x']
+        assert rows[0].value == 1
+
+    def test_to_flat_rows_dict_item_added_list_value_len1(self):
+        # dictionary_item_added where value is list with len==1 (lines 1205-1207)
+        delta = Delta({'dictionary_item_added': {"root['a']": [42]}})
+        rows = delta.to_flat_rows()
+        assert len(rows) == 1
+        assert rows[0].action == 'iterable_item_added'
+        assert rows[0].path == ['a', 0]
+        assert rows[0].value == 42
+
+    def test_to_flat_rows_dict_item_added_set_value_len1(self):
+        # dictionary_item_added where value is set with len==1 (lines 1209-1210)
+        delta = Delta({'dictionary_item_added': {"root['a']": {42}}})
+        rows = delta.to_flat_rows()
+        assert len(rows) == 1
+        assert rows[0].action == 'set_item_added'
+        assert rows[0].value == 42
+
+    def test_to_flat_rows_dict_item_added_no_report_type_changes(self):
+        # dictionary_item_added with report_type_changes=False (line 1214)
+        t1 = {}
+        t2 = {'a': 1}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, always_include_values=True)
+        rows = delta.to_flat_rows(report_type_changes=False)
+        assert len(rows) == 1
+        assert rows[0].action == 'dictionary_item_added'
+        assert rows[0].value == 1
+
+    def test_to_flat_rows_dict_item_removed_no_report_type_changes(self):
+        # dictionary_item_removed with report_type_changes=False (line 1225)
+        t1 = {'a': 1}
+        t2 = {}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, always_include_values=True)
+        rows = delta.to_flat_rows(report_type_changes=False)
+        assert len(rows) == 1
+        assert rows[0].action == 'dictionary_item_removed'
+        assert rows[0].value == 1
+
+    def test_to_flat_rows_iterable_item_added_no_report_type_changes(self):
+        # iterable_item_added/removed with report_type_changes=False (line 1225)
+        t1 = [1, 2]
+        t2 = [1, 2, 3]
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, always_include_values=True)
+        rows = delta.to_flat_rows(report_type_changes=False)
+        assert any(r.action == 'iterable_item_added' for r in rows)
+
+    def test_to_flat_rows_type_changes_as_values_changed(self):
+        # type_changes with report_type_changes=False gets remapped to values_changed (line 1229)
+        t1 = {'a': '1'}
+        t2 = {'a': 1}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, always_include_values=True)
+        rows = delta.to_flat_rows(report_type_changes=False)
+        assert len(rows) == 1
+        assert rows[0].action == 'values_changed'
+        assert rows[0].value == 1
+
+    def test_to_flat_rows_no_report_type_changes_keys_and_funcs(self):
+        # report_type_changes=False with always_include_values=True builds different keys_and_funcs (line 1156)
+        # Verifies that 'new_type'/'old_type' are absent from FlatDeltaRow when report_type_changes=False
+        t1 = {'a': '1'}
+        t2 = {'a': 1}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, always_include_values=True)
+        rows = delta.to_flat_rows(report_type_changes=False)
+        assert len(rows) == 1
+        row = rows[0]
+        assert row.action == 'values_changed'
+        # When report_type_changes=False, no real type info is set (default 'unknown___')
+        assert row.old_type == 'unknown___'
+
 
 # ---------------------------------------------------------------------------
 # TestDeltaIgnoreOrder
