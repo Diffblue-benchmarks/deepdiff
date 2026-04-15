@@ -170,6 +170,36 @@ class TestShrinkTreeBalanced:
         result, w = shrink_tree_balanced(structure, 0, 0.6)
         assert result is None or isinstance(result, list)
 
+    def test_leaf_float_truncated_falls_back_to_float(self):
+        # 1.5 -> str is "1.5", truncated to 2 chars -> "1." -> int("1.") fails, float("1.") = 1.0
+        _, structure = calculate_weights(1.5)
+        result, w = shrink_tree_balanced(structure, 2, 0.6)
+        assert result == 1.0
+        assert w == 2
+
+    def test_leaf_float_truncated_falls_back_to_str(self):
+        # float('inf') -> str is "inf", truncated to 2 chars -> "in"
+        # int("in") fails, float("in") fails -> returns string fallback (line 84)
+        _, structure = calculate_weights(float('inf'))
+        result, w = shrink_tree_balanced(structure, 2, 0.6)
+        assert result == "in"
+        assert w == 2
+
+    def test_list_of_nones_returns_none(self):
+        # All children are None leaves; shrunk_child is None for each -> shrunk_list stays empty
+        # triggers line 125: return None, 0
+        data = [None, None]
+        _, structure = calculate_weights(data)
+        result, w = shrink_tree_balanced(structure, 10, 0.6)
+        assert result is None
+        assert w == 0
+
+    def test_unknown_node_type_returns_none(self):
+        # Manually crafted structure with unknown node type hits line 127 fallthrough
+        result, w = shrink_tree_balanced(("unknown_type", None), 10, 0.6)
+        assert result is None
+        assert w == 0
+
 
 class TestGreedyTreeSummarizationBalanced:
     def test_data_fits_in_max_weight(self):
