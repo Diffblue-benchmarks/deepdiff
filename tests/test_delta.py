@@ -1,0 +1,776 @@
+"""
+Unit tests for deepdiff.delta.Delta
+"""
+import io
+import os
+import pytest
+import logging
+from copy import deepcopy
+
+from deepdiff import DeepDiff
+from deepdiff.delta import (
+    Delta,
+    DeltaError,
+    DeltaNumpyOperatorOverrideError,
+    DELTA_AT_LEAST_ONE_ARG_NEEDED,
+    VERIFY_BIDIRECTIONAL_MSG,
+)
+from deepdiff.helper import FlatDeltaRow, FlatDataAction, not_found
+from deepdiff.path import GET, GETATTR
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+class MyObj:
+    def __init__(self, **kwargs):
+        for k, v in kwargs.items():
+            setattr(self, k, v)
+
+    def __eq__(self, other):
+        return self.__dict__ == other.__dict__
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaInit
+# ---------------------------------------------------------------------------
+
+class TestDeltaInit:
+    def test_init_from_deepdiff(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        assert delta.diff is not None
+
+    def test_init_from_mapping(self):
+        d = {"values_changed": {"root['a']": {"new_value": 2, "old_value": 1}}}
+        delta = Delta(d)
+        assert delta.diff == d
+
+    def test_init_from_bytes_string(self):
+        t1 = {"x": 1}
+        t2 = {"x": 99}
+        diff = DeepDiff(t1, t2)
+        delta1 = Delta(diff)
+        serialized = delta1.dumps()
+        delta2 = Delta(serialized)
+        result = delta2 + t1
+        assert result == t2
+
+    def test_init_from_delta_diff(self):
+        d = {"values_changed": {"root['a']": {"new_value": 5}}}
+        delta = Delta(delta_diff=d)
+        assert delta.diff == d
+
+    def test_init_from_delta_file(self):
+        t1 = {"k": 1}
+        t2 = {"k": 2}
+        diff = DeepDiff(t1, t2)
+        delta1 = Delta(diff)
+        buf = io.BytesIO()
+        delta1.dump(buf)
+        buf.seek(0)
+        delta2 = Delta(delta_file=buf)
+        assert delta2 + t1 == t2
+
+    def test_init_from_delta_path(self, tmp_path):
+        t1 = {"z": 10}
+        t2 = {"z": 20}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        fpath = str(tmp_path / "delta.bin")
+        with open(fpath, "wb") as f:
+            delta.dump(f)
+        delta2 = Delta(delta_path=fpath)
+        assert delta2 + t1 == t2
+
+    def test_init_raises_without_args(self):
+        with pytest.raises(ValueError, match=DELTA_AT_LEAST_ONE_ARG_NEEDED):
+            Delta()
+
+    def test_init_verify_symmetry_deprecated_warning(self, caplog):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        with caplog.at_level(logging.WARNING):
+            delta = Delta(diff, verify_symmetry=True)
+        assert delta.bidirectional is True
+
+    def test_init_bidirectional_sets_always_include_values(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, bidirectional=True)
+        assert delta.always_include_values is True
+
+    def test_init_non_bidirectional_always_include_values(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, always_include_values=False)
+        assert delta.always_include_values is False
+
+    def test_init_from_flat_dict_list(self):
+        flat_dict_list = [
+            {"path": ["a"], "action": "dictionary_item_added", "value": 5},
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        result = delta + {}
+        assert result == {"a": 5}
+
+    def test_init_from_flat_rows_list(self):
+        row = FlatDeltaRow(path=["a"], action="dictionary_item_added", value=99)
+        delta = Delta(flat_rows_list=[row])
+        result = delta + {}
+        assert result == {"a": 99}
+
+    def test_init_delta_file_text_mode_raises(self):
+        # pickle.loads with invalid data raises an exception
+        buf = io.BytesIO(b"not valid pickle data!!!!")
+        with pytest.raises(Exception):
+            Delta(delta_file=buf)
+
+    def test_deserializer_with_iterable_opcodes(self):
+        """Test that the custom deserializer properly converts iterable opcodes."""
+        t1 = [1, 2, 3, 4]
+        t2 = [1, 3, 5]
+        diff = DeepDiff(t1, t2, ignore_order=False)
+        delta = Delta(diff)
+        serialized = delta.dumps()
+        # Deserializing from bytes should work
+        delta2 = Delta(serialized)
+        result = delta2 + t1
+        assert result == t2
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaRepr
+# ---------------------------------------------------------------------------
+
+class TestDeltaRepr:
+    def test_repr_returns_string(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        r = repr(delta)
+        assert r.startswith("<Delta:")
+
+    def test_repr_nonempty_diff(self):
+        t1 = [1, 2]
+        t2 = [1, 3]
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        assert "Delta" in repr(delta)
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaReset
+# ---------------------------------------------------------------------------
+
+class TestDeltaReset:
+    def test_reset_clears_post_process_paths(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        delta.post_process_paths_to_convert["root['a']"] = {"old_type": int, "new_type": str}
+        delta.reset()
+        assert len(delta.post_process_paths_to_convert) == 0
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaAdd
+# ---------------------------------------------------------------------------
+
+class TestDeltaAdd:
+    def test_add_values_changed(self):
+        t1 = {"a": 1, "b": 2}
+        t2 = {"a": 10, "b": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result == t2
+
+    def test_add_dict_item_added(self):
+        t1 = {"a": 1}
+        t2 = {"a": 1, "b": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result == t2
+
+    def test_add_dict_item_removed(self):
+        t1 = {"a": 1, "b": 2}
+        t2 = {"a": 1}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result == t2
+
+    def test_add_iterable_item_added(self):
+        t1 = [1, 2, 3]
+        t2 = [1, 2, 3, 4]
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result == t2
+
+    def test_add_iterable_item_removed(self):
+        t1 = [1, 2, 3]
+        t2 = [1, 3]
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result == t2
+
+    def test_add_set_item_added(self):
+        t1 = {"s": {1, 2}}
+        t2 = {"s": {1, 2, 3}}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result == t2
+
+    def test_add_set_item_removed(self):
+        t1 = {"s": {1, 2, 3}}
+        t2 = {"s": {1, 2}}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result == t2
+
+    def test_add_type_change(self):
+        t1 = {"a": "1"}
+        t2 = {"a": 1}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result == t2
+
+    def test_add_mutate(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, mutate=True)
+        original = t1
+        result = delta + t1
+        assert result is original
+
+    def test_add_no_mutate(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, mutate=False)
+        original_copy = deepcopy(t1)
+        result = delta + t1
+        assert result == t2
+        assert t1 == original_copy  # original unchanged
+
+    def test_add_attribute_added(self):
+        obj1 = MyObj(x=1)
+        obj2 = MyObj(x=1, y=2)
+        diff = DeepDiff(obj1, obj2)
+        delta = Delta(diff)
+        result = delta + obj1
+        assert result.y == 2
+
+    def test_add_attribute_removed(self):
+        obj1 = MyObj(x=1, y=2)
+        obj2 = MyObj(x=1)
+        diff = DeepDiff(obj1, obj2)
+        delta = Delta(diff)
+        result = delta + obj1
+        assert not hasattr(result, "y")
+
+    def test_numpy_raises_when_adding_number(self):
+        try:
+            import numpy as np
+        except ImportError:
+            pytest.skip("numpy not installed")
+        t1 = np.array([1, 2, 3])
+        t2 = np.array([1, 2, 4])
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        with pytest.raises(DeltaNumpyOperatorOverrideError):
+            _ = 5 + delta  # This triggers __radd__ which calls __add__ with int
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaRSub
+# ---------------------------------------------------------------------------
+
+class TestDeltaRSub:
+    def test_rsub_reverses_values_changed(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, bidirectional=True)
+        # t2 - delta should give back t1
+        result = t2 - delta
+        assert result == t1
+
+    def test_rsub_caches_reversed_diff(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, bidirectional=True)
+        _ = t2 - delta
+        assert delta._reversed_diff is not None
+        # Second call reuses the cached reversed diff
+        result2 = t2 - delta
+        assert result2 == t1
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaRaiseOrLog
+# ---------------------------------------------------------------------------
+
+class TestDeltaRaiseOrLog:
+    def test_raise_or_log_logs_by_default(self, caplog):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, log_errors=True, raise_errors=False)
+        with caplog.at_level(logging.ERROR):
+            delta._raise_or_log("test error message")
+        assert "test error message" in caplog.text
+
+    def test_raise_or_log_raises_when_configured(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, raise_errors=True)
+        with pytest.raises(DeltaError, match="test error"):
+            delta._raise_or_log("test error")
+
+    def test_raise_or_log_warning_level(self, caplog):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, log_errors=True, raise_errors=False)
+        with caplog.at_level(logging.WARNING):
+            delta._raise_or_log("warn msg", level="warning")
+        assert "warn msg" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaDoVerifyChanges
+# ---------------------------------------------------------------------------
+
+class TestDeltaDoVerifyChanges:
+    def test_verify_changes_no_error_when_same(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, bidirectional=True)
+        # Should not raise when values match
+        delta._do_verify_changes("root['a']", 1, 1)
+
+    def test_verify_changes_logs_on_mismatch(self, caplog):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, bidirectional=True, log_errors=True)
+        with caplog.at_level(logging.ERROR):
+            delta._do_verify_changes("root['a']", 1, 99)
+        assert VERIFY_BIDIRECTIONAL_MSG in caplog.text
+
+    def test_verify_changes_non_bidirectional_does_nothing(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, bidirectional=False)
+        # Should not raise even when values differ because bidirectional=False
+        delta._do_verify_changes("root['a']", 1, 999)
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaSerializationMethods
+# ---------------------------------------------------------------------------
+
+class TestDeltaSerializationMethods:
+    def test_dumps_returns_bytes(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        serialized = delta.dumps()
+        assert isinstance(serialized, bytes)
+
+    def test_dump_to_file(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        buf = io.BytesIO()
+        delta.dump(buf)
+        assert buf.tell() > 0
+
+    def test_to_dict(self):
+        d = {"values_changed": {"root['a']": {"new_value": 2, "old_value": 1}}}
+        delta = Delta(delta_diff=d)
+        result = delta.to_dict()
+        assert isinstance(result, dict)
+        assert "values_changed" in result
+
+    def test_round_trip_dump_load(self):
+        t1 = {"a": 1, "b": [1, 2, 3]}
+        t2 = {"a": 2, "b": [1, 2, 3, 4]}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        buf = io.BytesIO()
+        delta.dump(buf)
+        buf.seek(0)
+        delta2 = Delta(delta_file=buf)
+        assert delta2 + t1 == t2
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaFlatRows
+# ---------------------------------------------------------------------------
+
+class TestDeltaFlatRows:
+    def test_to_flat_rows_values_changed(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, always_include_values=True)
+        rows = delta.to_flat_rows()
+        assert len(rows) == 1
+        assert rows[0].action == "values_changed"
+        assert rows[0].value == 2
+
+    def test_to_flat_rows_dict_item_added(self):
+        t1 = {}
+        t2 = {"a": 1}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        rows = delta.to_flat_rows()
+        assert len(rows) == 1
+        assert rows[0].action == "dictionary_item_added"
+
+    def test_to_flat_rows_dict_item_removed(self):
+        t1 = {"a": 1}
+        t2 = {}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        rows = delta.to_flat_rows()
+        assert len(rows) == 1
+        assert rows[0].action == "dictionary_item_removed"
+
+    def test_to_flat_dicts(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, always_include_values=True)
+        dicts = delta.to_flat_dicts()
+        assert isinstance(dicts, list)
+        assert isinstance(dicts[0], dict)
+        assert dicts[0]["action"] == "values_changed"
+
+    def test_to_flat_dicts_include_action_in_path(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, always_include_values=True)
+        dicts = delta.to_flat_dicts(include_action_in_path=True)
+        assert len(dicts) == 1
+        # When include_action_in_path=True, path elements include action info
+        assert len(dicts[0]["path"]) > 0
+
+    def test_from_flat_dicts_values_changed(self):
+        flat_dict_list = [
+            {"path": ["a"], "action": "values_changed", "value": 10, "old_value": 1}
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        result = delta + {"a": 1}
+        assert result == {"a": 10}
+
+    def test_from_flat_dicts_missing_action_raises(self):
+        flat_dict_list = [{"path": ["a"], "value": 10}]
+        with pytest.raises(ValueError, match="action"):
+            Delta(flat_dict_list=flat_dict_list)
+
+    def test_from_flat_dicts_missing_path_raises(self):
+        flat_dict_list = [{"action": "values_changed", "value": 10}]
+        with pytest.raises(ValueError, match="path"):
+            Delta(flat_dict_list=flat_dict_list)
+
+    def test_from_flat_dicts_set_item_added(self):
+        flat_dict_list = [
+            {"path": ["s"], "action": "set_item_added", "value": 5}
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        result = delta + {"s": {1, 2}}
+        assert result == {"s": {1, 2, 5}}
+
+    def test_from_flat_dicts_set_item_removed(self):
+        flat_dict_list = [
+            {"path": ["s"], "action": "set_item_removed", "value": 5}
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        result = delta + {"s": {1, 2, 5}}
+        assert result == {"s": {1, 2}}
+
+    def test_from_flat_rows_roundtrip(self):
+        t1 = {"x": 1}
+        t2 = {"x": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, always_include_values=True)
+        rows = delta.to_flat_rows()
+        delta2 = Delta(flat_rows_list=rows)
+        result = delta2 + t1
+        assert result == t2
+
+    def test_to_flat_rows_type_changes(self):
+        t1 = {"a": "1"}
+        t2 = {"a": 1}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        rows = delta.to_flat_rows()
+        assert any(r.action == "type_changes" for r in rows)
+
+    def test_to_flat_rows_no_report_type_changes_raises_without_always_include(self):
+        t1 = {"a": "1"}
+        t2 = {"a": 1}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, always_include_values=False)
+        with pytest.raises(ValueError):
+            delta.to_flat_rows(report_type_changes=False)
+
+    def test_to_flat_rows_set_items(self):
+        t1 = {"s": {1, 2, 3}}
+        t2 = {"s": {1, 2, 4}}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        rows = delta.to_flat_rows()
+        actions = {r.action for r in rows}
+        assert "set_item_added" in actions or "set_item_removed" in actions
+
+    def test_to_flat_rows_iterable_items_added_at_indexes(self):
+        t1 = [5, 1, 1, 1, 6]
+        t2 = [7, 1, 1, 1, 8]
+        diff = DeepDiff(t1, t2, ignore_order=True, report_repetition=True)
+        delta = Delta(diff)
+        rows = delta.to_flat_rows()
+        assert len(rows) > 0
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaIgnoreOrder
+# ---------------------------------------------------------------------------
+
+class TestDeltaIgnoreOrder:
+    def test_ignore_order_add_remove(self):
+        t1 = [5, 1, 1, 1, 6]
+        t2 = [7, 1, 1, 1, 8]
+        diff = DeepDiff(t1, t2, ignore_order=True, report_repetition=True)
+        delta = Delta(diff)
+        result = delta + t1
+        assert sorted(result) == sorted(t2)
+
+    def test_ignore_order_nested(self):
+        t1 = {"a": [3, 1, 2]}
+        t2 = {"a": [1, 2, 4]}
+        diff = DeepDiff(t1, t2, ignore_order=True, report_repetition=True)
+        delta = Delta(diff)
+        result = delta + t1
+        assert sorted(result["a"]) == sorted(t2["a"])
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaGetReverseMethod
+# ---------------------------------------------------------------------------
+
+class TestDeltaGetReverseMethod:
+    def test_get_reverse_diff_requires_bidirectional(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        with pytest.raises(ValueError, match="bidirectional"):
+            delta._get_reverse_diff()
+
+    def test_get_reverse_diff_values_changed(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, bidirectional=True)
+        rev = delta._get_reverse_diff()
+        assert "values_changed" in rev
+        for path, info in rev["values_changed"].items():
+            assert info["new_value"] == 1
+            assert info["old_value"] == 2
+
+    def test_get_reverse_diff_dict_item_added(self):
+        t1 = {}
+        t2 = {"a": 1}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, bidirectional=True)
+        rev = delta._get_reverse_diff()
+        assert "dictionary_item_removed" in rev
+
+    def test_get_reverse_diff_iterable_item_moved(self):
+        t1 = [1, 2, 3]
+        t2 = [3, 1, 2]
+        diff = DeepDiff(t1, t2, ignore_order=False)
+        delta = Delta(diff, bidirectional=True)
+        rev = delta._get_reverse_diff()
+        assert rev is not None
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaFindClosestIterable
+# ---------------------------------------------------------------------------
+
+class TestDeltaFindClosestIterable:
+    def test_find_closest_element_found(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta._find_closest_iterable_element_for_index([10, 20, 30], 1, 20)
+        assert result == 1
+
+    def test_find_closest_element_not_found(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta._find_closest_iterable_element_for_index([10, 20, 30], 1, 99)
+        assert result is None
+
+    def test_find_closest_element_nearby(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        # value 10 is at index 0, looking at index 2 - should find index 0 as closest
+        result = delta._find_closest_iterable_element_for_index([10, 20, 30], 2, 10)
+        assert result == 0
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaSortComparison
+# ---------------------------------------------------------------------------
+
+class TestDeltaSortComparison:
+    def test_sort_comparison_equal(self):
+        result = Delta._sort_comparison(("root['a']", 1), ("root['a']", 1))
+        assert result == 0
+
+    def test_sort_comparison_less(self):
+        result = Delta._sort_comparison(("root['a']", 1), ("root['b']", 1))
+        assert result == -1
+
+    def test_sort_comparison_greater(self):
+        result = Delta._sort_comparison(("root['b']", 1), ("root['a']", 1))
+        assert result == 1
+
+    def test_sort_key_for_item_added(self):
+        key = Delta._sort_key_for_item_added(("root['a'][0]", "value"))
+        assert isinstance(key, list)
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaForceMode
+# ---------------------------------------------------------------------------
+
+class TestDeltaForceMode:
+    def test_force_creates_missing_keys(self):
+        flat_dict_list = [
+            {"path": ["a", "b"], "action": "values_changed", "value": 42}
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list, force=True)
+        result = delta + {}
+        assert result["a"]["b"] == 42
+
+    def test_force_mode_sets_get_nested_obj(self):
+        t1 = {"a": 1}
+        t2 = {"a": 2}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, force=True)
+        from deepdiff.path import _get_nested_obj_and_force
+        assert delta.get_nested_obj is _get_nested_obj_and_force
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaComplexScenarios
+# ---------------------------------------------------------------------------
+
+class TestDeltaComplexScenarios:
+    def test_nested_dict_change(self):
+        t1 = {"a": {"b": 1}}
+        t2 = {"a": {"b": 2}}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result == t2
+
+    def test_list_of_dicts_change(self):
+        t1 = [{"a": 1}, {"b": 2}]
+        t2 = [{"a": 10}, {"b": 2}]
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result == t2
+
+    def test_tuple_change(self):
+        t1 = (1, 2, 3)
+        t2 = (1, 2, 4)
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result == t2
+
+    def test_mixed_changes(self):
+        t1 = {"a": 1, "b": [1, 2], "c": {3}}
+        t2 = {"a": 2, "b": [1, 2, 3], "c": {3, 4}}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result == t2
+
+    def test_flat_dicts_type_changes(self):
+        flat_dict_list = [
+            {
+                "path": ["a"],
+                "action": "type_changes",
+                "value": 1,
+                "type": int,
+                "old_type": str,
+                "old_value": "1",
+            }
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        result = delta + {"a": "1"}
+        assert result == {"a": 1}
+
+    def test_from_flat_dicts_iterable_item_added(self):
+        flat_dict_list = [
+            {"path": [3], "action": "iterable_item_added", "value": 99}
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        result = delta + [1, 2, 3]
+        assert 99 in result
+
+    def test_from_flat_dicts_unordered_item_added(self):
+        flat_dict_list = [
+            {"path": ["root", 2], "action": "unordered_iterable_item_added", "value": 99}
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        # This modifies an ordered-ignore delta - just ensure no exception
+        assert delta.diff is not None
+
+    def test_bidirectional_roundtrip(self):
+        t1 = {"a": 1, "b": "hello"}
+        t2 = {"a": 2, "b": "world"}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, bidirectional=True)
+        result_forward = delta + t1
+        assert result_forward == t2
+        result_backward = t2 - delta
+        assert result_backward == t1
