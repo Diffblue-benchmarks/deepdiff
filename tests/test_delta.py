@@ -931,3 +931,198 @@ class TestDeltaComplexScenarios:
         assert result_forward == t2
         result_backward = t2 - delta
         assert result_backward == t1
+
+
+# ---------------------------------------------------------------------------
+# TestFromFlatDictsUncoveredLines
+# ---------------------------------------------------------------------------
+
+class TestFromFlatDictsUncoveredLines:
+    """Tests targeting uncovered lines in Delta._from_flat_dicts."""
+
+    def test_from_flat_dicts_attribute_added(self):
+        """Line 993: root_element = ('root', GETATTR) for attribute_added action."""
+        t1 = MyObj(x=1)
+        t2 = MyObj(x=1, y=2)
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, always_include_values=True)
+        flat_dicts = delta.to_flat_dicts()
+        assert any(d['action'] == 'attribute_added' for d in flat_dicts)
+        delta2 = Delta(flat_dict_list=flat_dicts)
+        result = delta2 + t1
+        assert result.y == 2
+
+    def test_from_flat_dicts_attribute_removed(self):
+        """Line 993: root_element = ('root', GETATTR) for attribute_removed action."""
+        t1 = MyObj(x=1, y=2)
+        t2 = MyObj(x=1)
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, always_include_values=True)
+        flat_dicts = delta.to_flat_dicts()
+        assert any(d['action'] == 'attribute_removed' for d in flat_dicts)
+        delta2 = Delta(flat_dict_list=flat_dicts)
+        result = delta2 + t1
+        assert not hasattr(result, 'y')
+
+    def test_from_flat_dicts_string_path(self):
+        """Line 997: path_str = path when path is already a string."""
+        flat_dict_list = [
+            {"path": "root['a']", "action": "values_changed", "value": 10, "old_value": 1}
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        result = delta + {"a": 1}
+        assert result == {"a": 10}
+
+    def test_from_flat_dicts_iterable_item_moved_with_new_path(self):
+        """Lines 1046-1047 and 1070: iterable_item_moved action with new_path."""
+        t1 = [1, 2, 3]
+        t2 = [3, 2, 1]
+        diff = DeepDiff(t1, t2, ignore_order=True, report_repetition=True)
+        delta = Delta(diff, always_include_values=True)
+        flat_dicts = delta.to_flat_dicts()
+        # Rebuild from flat_dicts to exercise the iterable_item_moved branch
+        moved = [d for d in flat_dicts if d.get('action') == 'iterable_item_moved']
+        if moved:
+            delta2 = Delta(flat_dict_list=flat_dicts)
+            assert delta2.diff is not None
+
+    def test_from_flat_dicts_iterable_item_moved_direct(self):
+        """Lines 1046-1047: iterable_item_moved action sets value in result dict."""
+        flat_dict_list = [
+            {
+                "path": [0],
+                "action": "iterable_item_moved",
+                "value": 1,
+                "new_path": [2],
+            }
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        assert 'iterable_item_moved' in delta.diff
+
+    def test_from_flat_dicts_iterable_item_moved_new_path_set(self):
+        """Lines 1046-1047 and 1069-1070: new_path is set on the iterable_item_moved result."""
+        flat_dict_list = [
+            {
+                "path": [0],
+                "action": "iterable_item_moved",
+                "value": 99,
+                "new_path": [2],
+            }
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        moved = delta.diff.get('iterable_item_moved', {})
+        assert len(moved) == 1
+        entry = list(moved.values())[0]
+        assert entry['value'] == 99
+        assert 'new_path' in entry
+
+    def test_from_flat_dicts_iterable_items_inserted(self):
+        """Lines 1048-1058: iterable_items_inserted opcode action."""
+        flat_dict_list = [
+            {
+                "path": [],
+                "action": "iterable_items_inserted",
+                "t1_from_index": 2,
+                "t1_to_index": 2,
+                "t2_from_index": 2,
+                "t2_to_index": 4,
+                "value": [10, 20],
+            }
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        assert '_iterable_opcodes' in delta.diff
+
+    def test_from_flat_dicts_iterable_items_deleted(self):
+        """Lines 1048-1058: iterable_items_deleted opcode action."""
+        flat_dict_list = [
+            {
+                "path": [],
+                "action": "iterable_items_deleted",
+                "t1_from_index": 2,
+                "t1_to_index": 4,
+                "t2_from_index": 2,
+                "t2_to_index": 2,
+                "old_value": [10, 20],
+            }
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        assert '_iterable_opcodes' in delta.diff
+
+    def test_from_flat_dicts_iterable_items_replaced(self):
+        """Lines 1048-1058: iterable_items_replaced opcode action."""
+        flat_dict_list = [
+            {
+                "path": [],
+                "action": "iterable_items_replaced",
+                "t1_from_index": 1,
+                "t1_to_index": 2,
+                "t2_from_index": 1,
+                "t2_to_index": 2,
+                "value": [99],
+                "old_value": [5],
+            }
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        assert '_iterable_opcodes' in delta.diff
+
+    def test_from_flat_dicts_iterable_items_equal(self):
+        """Lines 1048-1058: iterable_items_equal opcode action."""
+        flat_dict_list = [
+            {
+                "path": [],
+                "action": "iterable_items_equal",
+                "t1_from_index": 0,
+                "t1_to_index": 1,
+                "t2_from_index": 0,
+                "t2_to_index": 1,
+                "value": [1],
+                "old_value": [1],
+            }
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        assert '_iterable_opcodes' in delta.diff
+
+    def test_from_flat_dicts_new_path_different_from_path(self):
+        """Line 1001: new_path is stringified when new_path != path."""
+        flat_dict_list = [
+            {
+                "path": [0],
+                "action": "iterable_item_moved",
+                "value": 42,
+                "new_path": [3],
+            }
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        moved = delta.diff.get('iterable_item_moved', {})
+        entry = list(moved.values())[0]
+        assert 'new_path' in entry
+        assert entry['new_path'] != entry.get('value')
+
+    def test_from_flat_dicts_iterable_opcodes_multiple_at_same_path(self):
+        """Lines 1054-1058: Multiple opcode entries at same path appended to list."""
+        flat_dict_list = [
+            {
+                "path": [],
+                "action": "iterable_items_equal",
+                "t1_from_index": 0,
+                "t1_to_index": 1,
+                "t2_from_index": 0,
+                "t2_to_index": 1,
+                "value": [1],
+                "old_value": [1],
+            },
+            {
+                "path": [],
+                "action": "iterable_items_replaced",
+                "t1_from_index": 1,
+                "t1_to_index": 2,
+                "t2_from_index": 1,
+                "t2_to_index": 2,
+                "value": [99],
+                "old_value": [5],
+            },
+        ]
+        delta = Delta(flat_dict_list=flat_dict_list)
+        opcodes = delta.diff.get('_iterable_opcodes', {})
+        path_key = list(opcodes.keys())[0]
+        assert len(opcodes[path_key]) == 2
