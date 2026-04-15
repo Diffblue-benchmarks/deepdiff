@@ -14,6 +14,7 @@ from deepdiff.diff import (
     CUTOFF_RANGE_ERROR_MSG, VERBOSE_LEVEL_RANGE_MSG, PURGE_LEVEL_RANGE_MSG,
     DISTANCE_CACHE_ENABLED, DISTANCE_CACHE_HIT_COUNT,
     PREVIOUS_DIFF_COUNT, PREVIOUS_DISTANCE_CACHE_HIT_COUNT,
+    _ENABLE_CACHE_EVERY_X_DIFF,
 )
 
 
@@ -892,3 +893,106 @@ class TestAutoOffCache:
         assert dd._stats[DISTANCE_CACHE_ENABLED] is False
         assert len(logged) == 1
         assert 'distance cache' in logged[0]
+
+
+# ─── DeepDiff._auto_tune_cache ───────────────────────────────────────────────
+
+class TestAutoTuneCache:
+    """Tests for DeepDiff._auto_tune_cache (lines 1658-1672)."""
+
+    def _make_tunable_diff(self, cache_tuning_sample_size=10):
+        """Create a DeepDiff instance and restore state needed for _auto_tune_cache."""
+        dd = DeepDiff([1, 2, 3], [1, 2, 4], cache_size=1000, ignore_order=True)
+        # Restore stats and shared parameters removed by __init__ cleanup
+        dd._stats[DISTANCE_CACHE_ENABLED] = True
+        dd._stats[DIFF_COUNT] = 0
+        dd._stats[DISTANCE_CACHE_HIT_COUNT] = 0
+        dd._stats[PREVIOUS_DIFF_COUNT] = 0
+        dd._stats[PREVIOUS_DISTANCE_CACHE_HIT_COUNT] = 0
+        dd.cache_tuning_sample_size = cache_tuning_sample_size
+        dd._shared_parameters = {
+            _ENABLE_CACHE_EVERY_X_DIFF: cache_tuning_sample_size * 10,
+        }
+        return dd
+
+    def test_take_sample_false_no_update_to_previous_stats(self):
+        # Line 1659: take_sample=False when DIFF_COUNT % sample_size != 0
+        # Lines 1670-1672 should NOT run
+        dd = self._make_tunable_diff(cache_tuning_sample_size=10)
+        dd._stats[DIFF_COUNT] = 3  # 3 % 10 != 0
+        dd._stats[PREVIOUS_DIFF_COUNT] = 99
+        dd._stats[PREVIOUS_DISTANCE_CACHE_HIT_COUNT] = 88
+        dd._auto_tune_cache()
+        # previous stats unchanged because take_sample is False
+        assert dd._stats[PREVIOUS_DIFF_COUNT] == 99
+        assert dd._stats[PREVIOUS_DISTANCE_CACHE_HIT_COUNT] == 88
+
+    def test_take_sample_true_updates_previous_stats(self):
+        # Lines 1659, 1670-1672: take_sample=True -> previous stats updated
+        dd = self._make_tunable_diff(cache_tuning_sample_size=10)
+        dd._stats[DIFF_COUNT] = 10  # 10 % 10 == 0
+        dd._stats[DISTANCE_CACHE_HIT_COUNT] = 7
+        dd._stats[PREVIOUS_DIFF_COUNT] = 0
+        dd._stats[PREVIOUS_DISTANCE_CACHE_HIT_COUNT] = 0
+        # With cache enabled and take_sample=True, _auto_off_cache is called;
+        # use high hit count to keep cache enabled so angle >= threshold
+        dd._stats[DISTANCE_CACHE_HIT_COUNT] = 9
+        dd._stats[PREVIOUS_DISTANCE_CACHE_HIT_COUNT] = 0
+        dd._stats[PREVIOUS_DIFF_COUNT] = 0
+        dd._auto_tune_cache()
+        # Lines 1671-1672: PREVIOUS_DIFF_COUNT and PREVIOUS_DISTANCE_CACHE_HIT_COUNT updated
+        assert dd._stats[PREVIOUS_DIFF_COUNT] == 10
+        assert dd._stats[PREVIOUS_DISTANCE_CACHE_HIT_COUNT] == 9
+
+    def test_cache_enabled_take_sample_calls_auto_off_cache(self):
+        # Lines 1661-1663: cache enabled + take_sample -> _auto_off_cache called
+        dd = self._make_tunable_diff(cache_tuning_sample_size=10)
+        dd._stats[DIFF_COUNT] = 10  # take_sample=True
+        dd._stats[DISTANCE_CACHE_ENABLED] = True
+        dd._stats[DISTANCE_CACHE_HIT_COUNT] = 1
+        dd._stats[PREVIOUS_DIFF_COUNT] = 0
+        dd._stats[PREVIOUS_DISTANCE_CACHE_HIT_COUNT] = 0
+        # angle = (1-0)/(10-0) = 0.1 < threshold -> cache disabled
+        dd._auto_tune_cache()
+        assert dd._stats[DISTANCE_CACHE_ENABLED] is False
+
+    def test_cache_disabled_re_enabled_at_correct_interval(self):
+        # Lines 1665-1669: cache disabled, DIFF_COUNT hits enable interval -> re-enable
+        dd = self._make_tunable_diff(cache_tuning_sample_size=10)
+        enable_every = dd._shared_parameters[_ENABLE_CACHE_EVERY_X_DIFF]  # 100
+        dd._stats[DISTANCE_CACHE_ENABLED] = False
+        dd._stats[DIFF_COUNT] = enable_every  # 100 % 100 == 0
+        dd._stats[PREVIOUS_DIFF_COUNT] = 0
+        dd._stats[PREVIOUS_DISTANCE_CACHE_HIT_COUNT] = 0
+        logged = []
+        dd.progress_logger = logged.append
+        dd._auto_tune_cache()
+        # Lines 1668-1669: _ENABLE_CACHE_EVERY_X_DIFF multiplied by 10, cache re-enabled
+        assert dd._stats[DISTANCE_CACHE_ENABLED] is True
+        assert dd._shared_parameters[_ENABLE_CACHE_EVERY_X_DIFF] == enable_every * 10
+        assert len(logged) == 1
+
+    def test_cache_disabled_no_re_enable_at_wrong_interval(self):
+        # Line 1665: elif condition false -> cache stays disabled, logger not called
+        dd = self._make_tunable_diff(cache_tuning_sample_size=10)
+        dd._stats[DISTANCE_CACHE_ENABLED] = False
+        dd._stats[DIFF_COUNT] = 50  # 50 % 100 != 0
+        dd._stats[PREVIOUS_DIFF_COUNT] = 0
+        dd._stats[PREVIOUS_DISTANCE_CACHE_HIT_COUNT] = 0
+        logged = []
+        dd.progress_logger = logged.append
+        dd._auto_tune_cache()
+        assert dd._stats[DISTANCE_CACHE_ENABLED] is False
+        assert len(logged) == 0
+
+    def test_cache_enabled_no_sample_skips_auto_off(self):
+        # Lines 1661-1662: cache enabled but take_sample=False -> _auto_off_cache NOT called
+        dd = self._make_tunable_diff(cache_tuning_sample_size=10)
+        dd._stats[DIFF_COUNT] = 3  # take_sample=False
+        dd._stats[DISTANCE_CACHE_ENABLED] = True
+        dd._stats[DISTANCE_CACHE_HIT_COUNT] = 0
+        dd._stats[PREVIOUS_DIFF_COUNT] = 0
+        dd._stats[PREVIOUS_DISTANCE_CACHE_HIT_COUNT] = 0
+        dd._auto_tune_cache()
+        # cache should remain enabled since _auto_off_cache was not triggered
+        assert dd._stats[DISTANCE_CACHE_ENABLED] is True
