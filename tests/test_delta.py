@@ -1387,3 +1387,60 @@ class TestGetElementsAndDetails:
         # {} has no 'a' key so intermediate lookup returns not_found
         result = delta + {}
         assert result == {}
+
+
+# ---------------------------------------------------------------------------
+# TestDoPreProcess
+# ---------------------------------------------------------------------------
+
+class TestDoPreProcess:
+    """Tests targeting uncovered lines 508-518 in _do_pre_process."""
+
+    def test_pre_process_numpy_iterable_item_added(self):
+        """Lines 508-518: _numpy_paths present + iterable_item_added triggers pre-processing."""
+        try:
+            import numpy as np
+        except ImportError:
+            pytest.skip("numpy not installed")
+
+        t1 = np.array([1, 2, 3], dtype=np.int64)
+        t2 = np.array([1, 2, 3, 4], dtype=np.int64)
+        diff = DeepDiff(t1, t2)
+        delta_dict = diff._to_delta_dict(directed=True, always_include_values=False)
+        assert '_numpy_paths' in delta_dict
+        assert 'iterable_item_added' in delta_dict
+        delta = Delta(diff)
+        result = delta + t1
+        assert list(result) == [1, 2, 3, 4]
+
+    def test_pre_process_numpy_iterable_item_removed(self):
+        """Lines 508-518: _numpy_paths present + iterable_item_removed triggers pre-processing."""
+        try:
+            import numpy as np
+        except ImportError:
+            pytest.skip("numpy not installed")
+
+        t1 = np.array([1, 2, 3, 4], dtype=np.int64)
+        t2 = np.array([1, 2, 3], dtype=np.int64)
+        diff = DeepDiff(t1, t2)
+        delta_dict = diff._to_delta_dict(directed=True, always_include_values=False)
+        assert '_numpy_paths' in delta_dict
+        assert 'iterable_item_removed' in delta_dict
+        delta = Delta(diff)
+        result = delta + t1
+        assert list(result) == [1, 2, 3]
+
+    def test_pre_process_numpy_populates_post_process_paths(self):
+        """Lines 516-518: post_process_paths_to_convert is populated and _do_values_or_type_changed called."""
+        try:
+            import numpy as np
+        except ImportError:
+            pytest.skip("numpy not installed")
+
+        t1 = np.array([10, 20], dtype=np.float64)
+        t2 = np.array([10, 20, 30], dtype=np.float64)
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert isinstance(result, np.ndarray)
+        assert result[-1] == 30.0
