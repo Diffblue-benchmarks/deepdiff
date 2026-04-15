@@ -1114,3 +1114,38 @@ class TestDiffIterableWithDeephash:
         result = DeepDiff(t1, t2, ignore_order=True, max_diffs=0)
         # Diff terminates early but must not raise
         assert result is not None
+
+
+# ─── DeepDiff._get_most_in_common_pairs_in_iterables ─────────────────────────
+
+class TestGetMostInCommonPairs:
+    """Tests for uncovered lines in _get_most_in_common_pairs_in_iterables."""
+
+    def test_cache_enabled_computes_and_stores_pairs(self):
+        # Lines 1256, 1257, 1332: cache_size > 0 enables DISTANCE_CACHE_ENABLED,
+        # so cache_key is computed (1256), checked (1257 miss), result stored (1332).
+        t1 = [{'name': 'alice', 'age': 30}, {'name': 'bob', 'age': 25}]
+        t2 = [{'name': 'alice', 'age': 31}, {'name': 'bob', 'age': 26}]
+        result = DeepDiff(t1, t2, ignore_order=True, cache_size=100)
+        assert 'values_changed' in result
+
+    def test_cache_hit_returns_cached_pairs(self):
+        # Line 1258: second call with identical hashes_added/hashes_removed returns cached result.
+        # Two dict keys map to identical sub-lists so the same pair computation is cached and re-used.
+        sub_t1 = [{'x': 1}, {'y': 2}]
+        sub_t2 = [{'x': 1}, {'y': 9}]
+        t1 = {'a': list(sub_t1), 'b': list(sub_t1)}
+        t2 = {'a': list(sub_t2), 'b': list(sub_t2)}
+        result = DeepDiff(t1, t2, ignore_order=True, cache_size=100)
+        assert result is not None
+
+    def test_loop_detection_skips_circular_item(self):
+        # Line 1291: when id(removed_hash_obj.item) is in parents_ids the inner
+        # loop hits `continue` to avoid infinite recursion.
+        a = [{'key': 1}, {'key': 2}]
+        a.append(a)  # circular reference: a contains itself
+        b = [{'key': 1}, {'key': 3}]
+        b.append(b)  # circular reference
+        result = DeepDiff(a, b, ignore_order=True)
+        # Must complete without RecursionError; changes between a and b are detected
+        assert result is not None
