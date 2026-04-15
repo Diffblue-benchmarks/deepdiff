@@ -73,3 +73,17 @@ class TestDeltaDeserializer:
         assert isinstance(delta.diff["_iterable_opcodes"]["root[0]"][0], Opcode)
         assert isinstance(delta.diff["_iterable_opcodes"]["root[1]"][1], Opcode)
         assert delta.diff["_iterable_opcodes"]["root[1]"][1].tag == "insert"
+
+
+class TestDeltaFileUnicodeError:
+
+    def test_delta_file_unicode_decode_error_raises_value_error(self):
+        """Covers lines 141-142: UnicodeDecodeError when reading delta_file raises ValueError."""
+        import io
+
+        class BadFile(io.RawIOBase):
+            def read(self, size=-1):
+                raise UnicodeDecodeError("utf-8", b"", 0, 1, "invalid byte")
+
+        with pytest.raises(ValueError, match="binary mode"):
+            Delta(delta_file=BadFile())
