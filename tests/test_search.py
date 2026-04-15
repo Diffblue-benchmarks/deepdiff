@@ -263,6 +263,56 @@ class TestDeepSearchObj:
         ds = DeepSearch(obj, "target", verbose_level=2)
         assert "matched_values" in ds
 
+    def test_search_obj_with_attribute_error_property_added_to_unprocessed(self):
+        # Object whose property raises AttributeError causes the except-AttributeError
+        # fallback path (lines 178-187): obj.__slots__ doesn't exist so AttributeError
+        # is raised again, and since item is not found the parent is added to unprocessed.
+        class BadPropObj:
+            @property
+            def broken(self):
+                raise AttributeError("property unavailable")
+
+        obj = BadPropObj()
+        ds = DeepSearch(obj, "not_present", verbose_level=1)
+        assert "unprocessed" in ds
+        assert len(ds["unprocessed"]) == 1
+
+    def test_search_obj_with_attribute_error_property_found_not_unprocessed(self):
+        # Same AttributeError fallback path, but the object itself equals the item
+        # (found=True), so it should NOT be added to unprocessed.
+        class BadPropObj:
+            def __eq__(self, other):
+                return other == "target"
+
+            def __hash__(self):
+                return hash("target")
+
+            @property
+            def broken(self):
+                raise AttributeError("property unavailable")
+
+        obj = BadPropObj()
+        ds = DeepSearch(obj, "target", verbose_level=2)
+        assert "matched_values" in ds
+        assert "unprocessed" not in ds
+
+    def test_search_obj_with_slots_and_bad_property_finds_slot_values(self):
+        # Object has __slots__ AND a bad property: the outer dict comprehension fails
+        # (line 178), then the inner try uses __slots__ (line 180) successfully.
+        class SlottedWithBadProp:
+            __slots__ = ["name"]
+
+            @property
+            def broken(self):
+                raise AttributeError("property unavailable")
+
+            def __init__(self):
+                self.name = "target"
+
+        obj = SlottedWithBadProp()
+        ds = DeepSearch(obj, "target", verbose_level=1)
+        assert "matched_values" in ds
+
 
 class TestDeepSearchSkipThis:
     def test_skip_excluded_type(self):
