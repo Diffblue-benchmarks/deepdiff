@@ -725,6 +725,50 @@ class TestDiffNumpyArray:
         result = DeepDiff(a1, a2, significant_digits=2)
         assert result == {}
 
+    def test_numpy_significant_digits_assertion_error(self):
+        # Lines 1603-1604: arrays differ beyond significant_digits -> AssertionError in assert_almost_equal
+        try:
+            import numpy as np
+        except ImportError:
+            pytest.skip("numpy not available")
+        a1 = np.array([1.0, 2.0])
+        a2 = np.array([5.0, 6.0])
+        result = DeepDiff(a1, a2, significant_digits=2)
+        assert result != {}
+
+    def test_numpy_significant_digits_type_error(self):
+        # Lines 1601-1602: assert_almost_equal raises TypeError for non-numeric arrays
+        try:
+            import numpy as np
+        except ImportError:
+            pytest.skip("numpy not available")
+        a1 = np.array(['a', 'b'], dtype=object)
+        a2 = np.array(['a', 'c'], dtype=object)
+        result = DeepDiff(a1, a2, significant_digits=2)
+        assert result != {}
+
+    def test_numpy_2d_ignore_order(self):
+        # Lines 1625-1627: multi-dimensional arrays with ignore_order -> use _diff_iterable_with_deephash
+        try:
+            import numpy as np
+        except ImportError:
+            pytest.skip("numpy not available")
+        a1 = np.array([[1, 2], [3, 4]])
+        a2 = np.array([[3, 4], [1, 2]])
+        result = DeepDiff(a1, a2, ignore_order=True)
+        assert result == {}
+
+    def test_numpy_2d_ignore_order_with_diff(self):
+        # Lines 1625-1627: multi-dimensional arrays with ignore_order, arrays differ
+        try:
+            import numpy as np
+        except ImportError:
+            pytest.skip("numpy not available")
+        a1 = np.array([[1, 2], [3, 4]])
+        a2 = np.array([[5, 6], [7, 8]])
+        result = DeepDiff(a1, a2, ignore_order=True)
+        assert result != {}
+
 
 # ─── DeepDiff._get_key_for_group_by ─────────────────────────────────────────
 
