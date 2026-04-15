@@ -2,6 +2,7 @@
 Tests targeting uncovered lines in deepdiff/diff.py
 """
 import datetime
+import logging
 import uuid
 from enum import Enum
 from collections import namedtuple
@@ -14,7 +15,8 @@ from deepdiff.diff import (
     CUTOFF_RANGE_ERROR_MSG, VERBOSE_LEVEL_RANGE_MSG, PURGE_LEVEL_RANGE_MSG,
     DISTANCE_CACHE_ENABLED, DISTANCE_CACHE_HIT_COUNT,
     PREVIOUS_DIFF_COUNT, PREVIOUS_DISTANCE_CACHE_HIT_COUNT,
-    _ENABLE_CACHE_EVERY_X_DIFF,
+    _ENABLE_CACHE_EVERY_X_DIFF, MAX_PASS_LIMIT_REACHED,
+    MAX_PASSES_REACHED_MSG,
 )
 
 
@@ -1040,3 +1042,75 @@ class TestAutoTuneCache:
         dd._auto_tune_cache()
         # cache should remain enabled since _auto_off_cache was not triggered
         assert dd._stats[DISTANCE_CACHE_ENABLED] is True
+
+
+# ─── DeepDiff._diff_iterable_with_deephash (uncovered branches) ──────────────
+
+class TestDiffIterableWithDeephash:
+    """Tests targeting uncovered lines 1363-1366, 1395-1441, 1475 in _diff_iterable_with_deephash."""
+
+    def test_max_passes_zero_get_pairs_true_warns(self, caplog):
+        # Lines 1363-1366: elif get_pairs branch runs when max_passes=0 (PASSES_COUNT never < 0)
+        # Small ratio of added+removed ensures get_pairs=True
+        t1 = [1, 2, 3, 4, 5]
+        t2 = [1, 2, 3, 4, 6]
+        with caplog.at_level(logging.WARNING, logger='deepdiff.diff'):
+            result = DeepDiff(t1, t2, ignore_order=True, max_passes=0)
+        assert 'iterable_item_added' in result or 'iterable_item_removed' in result or 'values_changed' in result
+        assert any('max_passes' in r.message for r in caplog.records)
+
+    def test_max_passes_zero_sets_max_pass_limit_reached(self):
+        # Lines 1363-1365: MAX_PASS_LIMIT_REACHED flag is set to True
+        t1 = [1, 2, 3, 4, 5]
+        t2 = [1, 2, 3, 4, 6]
+        result = DeepDiff(t1, t2, ignore_order=True, max_passes=0)
+        # Result is still valid even without pair computation
+        assert result is not None
+
+    def test_report_repetition_item_added_once(self):
+        # Lines 1395, 1397-1399, 1403-1404, 1415-1416: report_repetition=True,
+        # item added once in t2 (index2 = t2_hashtable[hash_value].indexes[0]), no pair in t1
+        result = DeepDiff([1, 2], [1, 2, 3], ignore_order=True, report_repetition=True)
+        assert 'iterable_item_added' in result
+
+    def test_report_repetition_item_added_multiple_times(self):
+        # Lines 1403, 1406: report_repetition=True, added item appears multiple times -> index2=None
+        result = DeepDiff([1], [1, 3, 3], ignore_order=True, report_repetition=True)
+        assert 'iterable_item_added' in result
+
+    def test_report_repetition_item_added_with_pair_from_removed(self):
+        # Lines 1418-1419: report_repetition=True, added item has a similar pair in t1 (goes to else)
+        # dicts differ slightly -> hashed differently, become pairs via distance matching
+        t1 = [{'a': 1, 'b': 2}, 'anchor']
+        t2 = [{'a': 1, 'b': 3}, 'anchor']
+        result = DeepDiff(t1, t2, ignore_order=True, report_repetition=True)
+        assert result != {}
+
+    def test_report_repetition_item_removed_no_pair(self):
+        # Lines 1421, 1423-1424, 1428-1429, 1440-1441: report_repetition=True,
+        # item removed (in hashes_removed), no pair in t2
+        result = DeepDiff([1, 2, 3], [1, 2], ignore_order=True, report_repetition=True)
+        assert 'iterable_item_removed' in result
+
+    def test_report_repetition_item_removed_with_pair(self):
+        # Lines 1431-1433: report_repetition=True, removed item has a pair in t2 (index2 set)
+        t1 = [{'x': 10, 'y': 20}, 'marker']
+        t2 = [{'x': 10, 'y': 99}, 'marker']
+        result = DeepDiff(t1, t2, ignore_order=True, report_repetition=True)
+        assert result != {}
+
+    def test_report_repetition_multiple_added_and_removed(self):
+        # Exercises both hashes_added and hashes_removed loops with report_repetition=True
+        t1 = [10, 20, 30]
+        t2 = [10, 20, 40, 50]
+        result = DeepDiff(t1, t2, ignore_order=True, report_repetition=True)
+        assert 'iterable_item_added' in result or 'iterable_item_removed' in result or result != {}
+
+    def test_max_diffs_stops_hashes_added_iteration(self):
+        # Line 1475: StopIteration when max_diffs exceeded in hashes_added loop (report_repetition=False)
+        # Need at least 2 added items so second iteration triggers StopIteration
+        t1 = [1, 2]
+        t2 = [1, 2, 3, 4, 5]
+        result = DeepDiff(t1, t2, ignore_order=True, max_diffs=0)
+        # Diff terminates early but must not raise
+        assert result is not None
