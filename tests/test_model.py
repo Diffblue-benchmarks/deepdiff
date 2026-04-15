@@ -404,6 +404,64 @@ class TestDeltaResult:
         dr = DeltaResult(tree_results=ddiff)
         assert dr['attribute_added']
 
+    def test_from_tree_type_changes_numpy_equal_values_no_include(self):
+        import numpy as np
+        pytest.importorskip("numpy")
+        t1 = {'a': np.int32(5)}
+        t2 = {'a': np.float64(5.0)}
+        ddiff = DeepDiff(t1, t2, view='tree')
+        dr = DeltaResult(tree_results=ddiff)
+        path = "root['a']"
+        assert path in dr['type_changes']
+        assert 'old_value' not in dr['type_changes'][path]
+        assert 'new_value' not in dr['type_changes'][path]
+
+    def test_from_tree_type_changes_numpy_different_values_include(self):
+        import numpy as np
+        pytest.importorskip("numpy")
+        t1 = {'a': np.int32(5)}
+        t2 = {'a': np.float64(6.0)}
+        ddiff = DeepDiff(t1, t2, view='tree')
+        dr = DeltaResult(tree_results=ddiff)
+        path = "root['a']"
+        assert path in dr['type_changes']
+        assert 'old_value' in dr['type_changes'][path]
+        assert 'new_value' in dr['type_changes'][path]
+
+    def test_from_tree_type_changes_exception_in_conversion(self):
+        t1 = {'a': (1+2j)}
+        t2 = {'a': 1}
+        ddiff = DeepDiff(t1, t2, view='tree')
+        dr = DeltaResult(tree_results=ddiff)
+        path = "root['a']"
+        assert path in dr['type_changes']
+        assert 'old_value' in dr['type_changes'][path]
+        assert 'new_value' in dr['type_changes'][path]
+
+    def test_from_tree_type_changes_new_path_recorded(self):
+        from deepdiff.model import FORCE_DEFAULT
+        from deepdiff.helper import RemapDict, get_type
+
+        class MockChange:
+            def __init__(self):
+                self.t1 = 1
+                self.t2 = "1"
+
+            def path(self, force=None, use_t2=False, **kwargs):
+                if use_t2:
+                    return "root[1]"
+                return "root[0]"
+
+        class MockTree(dict):
+            pass
+
+        mock_tree = MockTree({'type_changes': [MockChange()]})
+        dr = DeltaResult()
+        dr._from_tree_type_changes(mock_tree)
+
+        assert "root[0]" in dr['type_changes']
+        assert dr['type_changes']["root[0]"]['new_path'] == "root[1]"
+
 
 # ---------------------------------------------------------------------------
 # DiffLevel
