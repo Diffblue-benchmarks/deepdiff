@@ -1266,3 +1266,79 @@ class TestFromFlatDictsUncoveredLines:
         opcodes = delta.diff.get('_iterable_opcodes', {})
         path_key = list(opcodes.keys())[0]
         assert len(opcodes[path_key]) == 2
+
+
+# ---------------------------------------------------------------------------
+# TestDoValuesOrTypeChangedUncovered
+# ---------------------------------------------------------------------------
+
+class TestDoValuesOrTypeChangedUncovered:
+    """Tests targeting uncovered lines 580, 583-585 in _do_values_or_type_changed."""
+
+    def test_type_change_numpy_dtype_no_new_value(self):
+        """Line 580: type change to numpy dtype without new_value stored in delta."""
+        try:
+            import numpy as np
+        except ImportError:
+            pytest.skip("numpy not installed")
+
+        # int -> np.float64: float64(1) == 1.0, so new_value is omitted from delta
+        t1 = {"a": 1}
+        t2 = {"a": np.float64(1.0)}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result["a"] == np.float64(1.0)
+
+    def test_type_change_numpy_int_no_new_value(self):
+        """Line 580: type change to numpy int dtype without new_value stored in delta."""
+        try:
+            import numpy as np
+        except ImportError:
+            pytest.skip("numpy not installed")
+
+        t1 = {"x": 42}
+        t2 = {"x": np.int64(42)}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result["x"] == np.int64(42)
+
+    def test_type_change_conversion_failure_logs_error(self, caplog):
+        """Lines 583-585: exception during type conversion is logged, not raised."""
+        # Build a delta manually with a type_change whose new_type cannot convert the value
+        class BadType:
+            def __init__(self, val):
+                raise ValueError("cannot convert")
+
+        changes = {
+            "root['a']": {
+                'old_type': str,
+                'new_type': BadType,
+                'old_value': 'hello',
+            }
+        }
+        delta = Delta(diff={'type_changes': changes})
+        t1 = {"a": "hello"}
+        with caplog.at_level(logging.ERROR):
+            result = delta + t1
+        # The key should remain unchanged because the conversion failed and was skipped
+        assert result["a"] == "hello"
+
+    def test_type_change_conversion_failure_raises_with_raise_errors(self):
+        """Lines 583-585: exception during type conversion raises DeltaError when raise_errors=True."""
+        class BadType:
+            def __init__(self, val):
+                raise ValueError("cannot convert")
+
+        changes = {
+            "root['a']": {
+                'old_type': str,
+                'new_type': BadType,
+                'old_value': 'hello',
+            }
+        }
+        delta = Delta(diff={'type_changes': changes}, raise_errors=True)
+        t1 = {"a": "hello"}
+        with pytest.raises(Exception):
+            delta + t1
