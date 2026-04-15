@@ -338,6 +338,64 @@ class TestLoadPathContent:
         result = load_path_content(str(p))
         assert result == data
 
+    def test_load_yaml_with_mock(self, tmp_path, mocker):
+        import sys
+        import types
+
+        mock_yaml = mocker.MagicMock()
+        data = {'key': 'value', 'num': 42}
+        mock_yaml.safe_load.return_value = data
+        mocker.patch.dict(sys.modules, {'yaml': mock_yaml})
+
+        p = tmp_path / 'test_mock.yaml'
+        p.write_text('key: value\nnum: 42\n')
+        result = load_path_content(str(p))
+        assert result == data
+        mock_yaml.safe_load.assert_called_once()
+
+    def test_load_yml_extension_with_mock(self, tmp_path, mocker):
+        import sys
+
+        mock_yaml = mocker.MagicMock()
+        data = {'foo': 'bar'}
+        mock_yaml.safe_load.return_value = data
+        mocker.patch.dict(sys.modules, {'yaml': mock_yaml})
+
+        p = tmp_path / 'test_mock.yml'
+        p.write_text('foo: bar\n')
+        result = load_path_content(str(p))
+        assert result == data
+
+    def test_load_toml_with_mock(self, tmp_path, mocker):
+        import sys
+
+        mock_tomli = mocker.MagicMock()
+        data = {'key': 'value', 'num': 42}
+        mock_tomli.load.return_value = data
+        patch = {'tomli': mock_tomli}
+        if sys.version_info >= (3, 11):
+            patch['tomllib'] = mock_tomli
+        mocker.patch.dict(sys.modules, patch)
+
+        p = tmp_path / 'test_mock.toml'
+        p.write_bytes(b'key = "value"\nnum = 42\n')
+        result = load_path_content(str(p))
+        assert result == data
+        mock_tomli.load.assert_called_once()
+
+    def test_load_csv_with_clevercsv(self, tmp_path, mocker):
+        import sys
+
+        mock_clevercsv = mocker.MagicMock()
+        mock_clevercsv.read_dicts.return_value = [{'name': 'Alice', 'age': '30'}]
+        mocker.patch.dict(sys.modules, {'clevercsv': mock_clevercsv})
+
+        p = tmp_path / 'test_clever.csv'
+        p.write_text('name,age\nAlice,30\n')
+        result = load_path_content(str(p))
+        assert result[0]['name'] == 'Alice'
+        mock_clevercsv.read_dicts.assert_called_once_with(str(p))
+
     def test_load_tsv(self, tmp_path):
         content = "name\tage\nAlice\t30\nBob\t25\n"
         p = tmp_path / 'test.tsv'
