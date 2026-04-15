@@ -1479,3 +1479,39 @@ class TestDoPreProcess:
         result = delta + t1
         assert isinstance(result, np.ndarray)
         assert result[-1] == 30.0
+
+
+# ---------------------------------------------------------------------------
+# TestDeltaSetNewValue
+# ---------------------------------------------------------------------------
+
+class TestDeltaSetNewValue:
+    def test_set_new_value_namedtuple_getattr_with_parent(self):
+        """Lines 340-346: NamedTuple field changed via GETATTR with a parent container."""
+        from collections import namedtuple
+        Point = namedtuple('Point', ['x', 'y'])
+        t1 = {'point': Point(x=1, y=2)}
+        t2 = {'point': Point(x=10, y=2)}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result == t2
+
+    def test_set_new_value_namedtuple_getattr_no_parent(self):
+        """Lines 340-342, 346: NamedTuple field changed directly (no parent container)."""
+        from collections import namedtuple
+        Point = namedtuple('Point', ['x', 'y'])
+        t1 = Point(x=1, y=2)
+        t2 = Point(x=99, y=2)
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff)
+        result = delta + t1
+        assert result == t2
+
+    def test_set_new_value_force_empty_list_becomes_dict(self):
+        """Lines 355-356: force mode converts empty list to dict when elem is a non-zero key.
+        Uses dictionary_item_added so _get_elem_and_compare_to_old_value is not called first
+        (which would mutate the list before _set_new_value runs)."""
+        delta = Delta({"dictionary_item_added": {"root['a']['key']": "hello"}}, force=True)
+        result = delta + {"a": []}
+        assert result == {"a": {"key": "hello"}}
