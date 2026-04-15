@@ -609,6 +609,47 @@ class TestJsonDumps:
         assert isinstance(result, str)
         assert str(big) in result
 
+    def test_sort_keys_raises_with_orjson(self, mocker):
+        mock_orjson = mocker.MagicMock()
+        mock_orjson.OPT_NON_STR_KEYS = 1
+        mock_orjson.OPT_SERIALIZE_NUMPY = 2
+        mocker.patch('deepdiff.serialization.orjson', mock_orjson)
+        with pytest.raises(TypeError, match="orjson does not accept the sort_keys parameter"):
+            json_dumps({'key': 'value'}, sort_keys=True)
+
+    def test_oversized_int_with_orjson(self, mocker):
+        import orjson as real_orjson
+        mock_orjson = mocker.MagicMock()
+        mock_orjson.OPT_NON_STR_KEYS = real_orjson.OPT_NON_STR_KEYS
+        mock_orjson.OPT_SERIALIZE_NUMPY = real_orjson.OPT_SERIALIZE_NUMPY
+        mock_orjson.OPT_INDENT_2 = real_orjson.OPT_INDENT_2
+        call_count = {'n': 0}
+
+        def fake_dumps(item, **kwargs):
+            call_count['n'] += 1
+            if call_count['n'] == 1:
+                raise TypeError("Integer exceeds 64-bit range")
+            return real_orjson.dumps(item, **kwargs)
+
+        mock_orjson.dumps = fake_dumps
+        mocker.patch('deepdiff.serialization.orjson', mock_orjson)
+
+        big = 9223372036854775808
+        result = json_dumps({'val': big})
+        assert isinstance(result, (str, bytes))
+
+    def test_orjson_other_type_error_reraises(self, mocker):
+        import orjson as real_orjson
+        mock_orjson = mocker.MagicMock()
+        mock_orjson.OPT_NON_STR_KEYS = real_orjson.OPT_NON_STR_KEYS
+        mock_orjson.OPT_SERIALIZE_NUMPY = real_orjson.OPT_SERIALIZE_NUMPY
+        mock_orjson.OPT_INDENT_2 = real_orjson.OPT_INDENT_2
+        mock_orjson.dumps.side_effect = TypeError("some other error")
+        mocker.patch('deepdiff.serialization.orjson', mock_orjson)
+
+        with pytest.raises(TypeError, match="some other error"):
+            json_dumps({'key': 'value'})
+
 
 class TestSerializationMixinToJson:
     def test_to_json(self):
