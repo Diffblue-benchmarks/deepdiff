@@ -752,3 +752,81 @@ class TestAllValuesBasicHashable:
     def test_non_hashable_values(self):
         result = DeepDiff([[1, 2], [3, 4]], [[1, 2], [3, 5]])
         assert result != {}
+
+
+# ─── DeepDiff._diff uncovered branches ───────────────────────────────────────
+
+class TestDiffUncoveredBranches:
+    def test_use_enum_value_t2_is_enum(self):
+        # Lines 1734-1735: use_enum_value=True where t2 is also an Enum (different type from t1)
+        class Status1(Enum):
+            ACTIVE = 'active'
+
+        class Status2(Enum):
+            ACTIVE = 'active'
+
+        result = DeepDiff(Status1.ACTIVE, Status2.ACTIVE, use_enum_value=True)
+        assert result == {}
+
+    def test_use_enum_value_t2_is_enum_different_value(self):
+        # Lines 1734-1735: use_enum_value=True, t2 is Enum with different value than t1
+        class Status1(Enum):
+            ACTIVE = 'active'
+
+        class Status2(Enum):
+            INACTIVE = 'inactive'
+
+        result = DeepDiff(Status1.ACTIVE, Status2.INACTIVE, use_enum_value=True)
+        assert 'values_changed' in result
+
+    def test_none_in_ignore_type_group_reports_values_changed(self):
+        # Lines 1741-1742: t1 is None, None is in ignore_type_in_groups — reports values_changed
+        result = DeepDiff(None, 'something', ignore_type_in_groups=[(type(None), str)])
+        assert 'values_changed' in result
+
+    def test_none_t2_in_ignore_type_group_reports_values_changed(self):
+        # Lines 1741-1742: t2 is None, None is in ignore_type_in_groups — reports values_changed
+        result = DeepDiff('something', None, ignore_type_in_groups=[(type(None), str)])
+        assert 'values_changed' in result
+
+    def test_ignore_uuid_types_string_vs_uuid_different_value(self):
+        # Lines 1757-1758: ignore_uuid_types, string vs UUID with different values
+        u1 = uuid.UUID('12345678-1234-5678-1234-567812345678')
+        u2 = uuid.UUID('87654321-4321-8765-4321-876543218765')
+        result = DeepDiff(str(u1), u2, ignore_uuid_types=True)
+        assert 'values_changed' in result
+
+    def test_ignore_uuid_types_invalid_string_vs_uuid(self):
+        # Line 1760: ignore_uuid_types, invalid string (not a UUID) vs UUID
+        u = uuid.UUID('12345678-1234-5678-1234-567812345678')
+        result = DeepDiff('not-a-valid-uuid', u, ignore_uuid_types=True)
+        assert 'values_changed' in result
+
+    def test_ignore_uuid_types_uuid_vs_string_different_value(self):
+        # Lines 1780-1781: ignore_uuid_types, UUID vs string with different values
+        u1 = uuid.UUID('12345678-1234-5678-1234-567812345678')
+        u2 = uuid.UUID('87654321-4321-8765-4321-876543218765')
+        result = DeepDiff(u1, str(u2), ignore_uuid_types=True)
+        assert 'values_changed' in result
+
+    def test_ignore_uuid_types_uuid_vs_invalid_string(self):
+        # Line 1783: ignore_uuid_types, UUID vs invalid string (not a UUID)
+        u = uuid.UUID('12345678-1234-5678-1234-567812345678')
+        result = DeepDiff(u, 'not-a-valid-uuid', ignore_uuid_types=True)
+        assert 'values_changed' in result
+
+    def test_pydantic_model_diff(self):
+        # Line 1803: t1 is a PydanticBaseModel — calls _diff_obj with is_pydantic_object=True
+        try:
+            from pydantic import BaseModel
+        except ImportError:
+            pytest.skip("pydantic not available")
+
+        class MyModel(BaseModel):
+            x: int
+            y: str
+
+        m1 = MyModel(x=1, y='hello')
+        m2 = MyModel(x=2, y='hello')
+        result = DeepDiff(m1, m2)
+        assert 'values_changed' in result
