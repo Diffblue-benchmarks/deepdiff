@@ -903,3 +903,37 @@ class TestToDeltaDict:
         )
         with pytest.raises(ValueError, match='Delta can not be made when group_by is used'):
             diff._to_delta_dict()
+
+    def test_delta_dict_with_iterable_opcodes_directed(self):
+        # Lines 280-282, 290: directed=True with _iterable_opcodes populated
+        diff = DeepDiff([1, 2, 3], [3, 1, 2], ignore_order=True, report_repetition=True)
+        result = diff._to_delta_dict(directed=True)
+        assert isinstance(result, dict)
+
+    def test_delta_dict_with_iterable_opcodes_not_directed(self):
+        # Line 292: directed=False path for _iterable_opcodes
+        diff = DeepDiff([1, 2, 3], [3, 1, 2], ignore_order=True, report_repetition=True)
+        result = diff._to_delta_dict(directed=False, report_repetition_required=False)
+        assert isinstance(result, dict)
+
+    def test_delta_dict_includes_numpy_paths(self):
+        # Line 312: _numpy_paths included in result when numpy arrays differ
+        try:
+            import numpy as np
+        except ImportError:
+            pytest.skip("numpy not available")
+        t1 = np.array([1, 2, 3])
+        t2 = np.array([1, 2, 4])
+        diff = DeepDiff(t1, t2)
+        result = diff._to_delta_dict()
+        assert '_numpy_paths' in result
+
+    def test_delta_dict_iterable_compare_func_flag(self):
+        # Line 315: _iterable_compare_func_was_used set when iterable_compare_func is used
+        def compare_func(x, y, level=None):
+            return x == y
+        diff = DeepDiff([{'id': 1}, {'id': 2}], [{'id': 2}, {'id': 1}],
+                        ignore_order=True, report_repetition=True,
+                        iterable_compare_func=compare_func)
+        result = diff._to_delta_dict(report_repetition_required=False)
+        assert result.get('_iterable_compare_func_was_used') is True
