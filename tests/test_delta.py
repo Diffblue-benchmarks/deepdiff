@@ -778,6 +778,78 @@ class TestDeltaGetReverseMethod:
         rev = delta._get_reverse_diff()
         assert rev is not None
 
+    def test_get_reverse_diff_type_changes_swaps_types_and_values(self):
+        # Lines 858-867: type_changes action reversal
+        t1 = {"a": "1"}
+        t2 = {"a": 1}
+        diff = DeepDiff(t1, t2)
+        delta = Delta(diff, bidirectional=True)
+        rev = delta._get_reverse_diff()
+        assert "type_changes" in rev
+        for path, info in rev["type_changes"].items():
+            assert info["old_type"] == int
+            assert info["new_type"] == str
+            assert info["old_value"] == 1
+            assert info["new_value"] == "1"
+
+    def test_get_reverse_diff_type_changes_without_values(self):
+        # Lines 858-863: type_changes where path_info has no old_value/new_value
+        diff_data = {
+            "type_changes": {
+                "root['a']": {
+                    "old_type": str,
+                    "new_type": int,
+                }
+            }
+        }
+        delta = Delta(diff_data, bidirectional=True)
+        rev = delta._get_reverse_diff()
+        assert "type_changes" in rev
+        entry = rev["type_changes"]["root['a']"]
+        assert entry["old_type"] == int
+        assert entry["new_type"] == str
+        assert "old_value" not in entry
+        assert "new_value" not in entry
+
+    def test_get_reverse_diff_iterable_item_moved_swaps_paths(self):
+        # Lines 869-872: iterable_item_moved action reversal
+        diff_data = {
+            "iterable_item_moved": {
+                "root[0]": {
+                    "new_path": "root[2]",
+                    "value": 42,
+                }
+            }
+        }
+        delta = Delta(diff_data, bidirectional=True)
+        rev = delta._get_reverse_diff()
+        assert "iterable_item_moved" in rev
+        assert "root[2]" in rev["iterable_item_moved"]
+        entry = rev["iterable_item_moved"]["root[2]"]
+        assert entry["new_path"] == "root[0]"
+        assert entry["value"] == 42
+
+    def test_get_reverse_diff_type_changes_with_new_path(self):
+        # Lines 860: type_changes with new_path uses new_path as reverse key
+        diff_data = {
+            "type_changes": {
+                "root['a']": {
+                    "old_type": str,
+                    "new_type": int,
+                    "old_value": "1",
+                    "new_value": 1,
+                    "new_path": "root['b']",
+                }
+            }
+        }
+        delta = Delta(diff_data, bidirectional=True)
+        rev = delta._get_reverse_diff()
+        assert "type_changes" in rev
+        assert "root['b']" in rev["type_changes"]
+        entry = rev["type_changes"]["root['b']"]
+        assert entry["old_type"] == int
+        assert entry["new_type"] == str
+
 
 # ---------------------------------------------------------------------------
 # TestDeltaFindClosestIterable
