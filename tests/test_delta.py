@@ -1342,3 +1342,48 @@ class TestDoValuesOrTypeChangedUncovered:
         t1 = {"a": "hello"}
         with pytest.raises(Exception):
             delta + t1
+
+
+# ---------------------------------------------------------------------------
+# TestGetElementsAndDetails
+# ---------------------------------------------------------------------------
+
+class TestGetElementsAndDetails:
+    """Tests targeting _get_elements_and_details uncovered lines."""
+
+    def test_exception_in_check_elem_logs_and_returns_none(self, caplog):
+        """Lines 545-547: exception in try block causes _raise_or_log and returns None."""
+        delta = Delta({"values_changed": {"root['a']": {"new_value": 2, "old_value": 1}}},
+                      log_errors=True, raise_errors=False)
+        delta.root = {"a": 1}
+        # A tuple path whose last element is a dunder triggers check_elem ValueError
+        dunder_path = (('root', GETATTR), ('__dunder__', GETATTR))
+        with caplog.at_level(logging.ERROR):
+            result = delta._get_elements_and_details(dunder_path)
+        assert result is None
+
+    def test_exception_in_check_elem_raises_when_raise_errors(self):
+        """Lines 545-547: raise_errors=True causes DeltaError to be raised."""
+        delta = Delta({"values_changed": {"root['a']": {"new_value": 2, "old_value": 1}}},
+                      log_errors=False, raise_errors=True)
+        delta.root = {"a": 1}
+        dunder_path = (('root', GETATTR), ('__dunder__', GETATTR))
+        with pytest.raises(DeltaError):
+            delta._get_elements_and_details(dunder_path)
+
+    def test_obj_not_found_returns_none(self):
+        """Lines 549-550: when intermediate key is missing, obj is not_found and None is returned."""
+        delta = Delta({"values_changed": {"root['a']": {"new_value": 2, "old_value": 1}}},
+                      log_errors=False, raise_errors=False)
+        delta.root = {}
+        # Path root['a']['b'] - 'a' doesn't exist in root, so obj will be not_found
+        result = delta._get_elements_and_details("root['a']['b']")
+        assert result is None
+
+    def test_obj_not_found_via_full_add(self):
+        """Lines 549-550: applying delta with deep path to incompatible object silently skips."""
+        diff_dict = {"values_changed": {"root['a']['b']": {"new_value": 2, "old_value": 1}}}
+        delta = Delta(diff_dict, log_errors=False, raise_errors=False)
+        # {} has no 'a' key so intermediate lookup returns not_found
+        result = delta + {}
+        assert result == {}
