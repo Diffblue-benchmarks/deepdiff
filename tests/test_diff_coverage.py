@@ -376,6 +376,53 @@ class TestDiffStr:
         result = DeepDiff(memoryview(b'hello'), memoryview(b'world'))
         assert result != {}
 
+    def test_bytes_non_ascii_t1_value_changed(self):
+        # Non-ASCII bytes for t1 triggers UnicodeDecodeError (lines 1090-1091)
+        result = DeepDiff(b'\xff\xfe', b'hello')
+        assert 'values_changed' in result
+
+    def test_bytes_non_ascii_t2_value_changed(self):
+        # Non-ASCII bytes for t2 triggers UnicodeDecodeError (lines 1101-1102)
+        result = DeepDiff(b'hello', b'\xff\xfe')
+        assert 'values_changed' in result
+
+    def test_bytes_both_non_ascii_value_changed(self):
+        # Both t1 and t2 non-ASCII bytes, triggers UnicodeDecodeError on both sides
+        result = DeepDiff(b'\xff\xfe', b'\xfd\xfc')
+        assert 'values_changed' in result
+
+    def test_memoryview_non_ascii_t1_value_changed(self):
+        # Non-ASCII memoryview t1 triggers UnicodeDecodeError (lines 1085-1086)
+        result = DeepDiff(memoryview(b'\xff\xfe'), memoryview(b'hello'))
+        assert 'values_changed' in result
+
+    def test_memoryview_non_ascii_t2_value_changed(self):
+        # Non-ASCII memoryview t2 triggers UnicodeDecodeError (lines 1096-1097)
+        result = DeepDiff(memoryview(b'hello'), memoryview(b'\xff\xfe'))
+        assert 'values_changed' in result
+
+    def test_memoryview_both_non_ascii_value_changed(self):
+        # Both non-ASCII memoryviews trigger UnicodeDecodeError on both sides
+        result = DeepDiff(memoryview(b'\xff\xfe'), memoryview(b'\xfd\xfc'))
+        assert 'values_changed' in result
+
+    def test_str_enum_t1_and_t2_value_changed(self):
+        # str-based Enum: t1.value (line 1105) and t2.value (line 1108) are extracted
+        class Color(str, Enum):
+            RED = 'red'
+            BLUE = 'blue'
+
+        result = DeepDiff(Color.RED, Color.BLUE)
+        assert 'values_changed' in result
+
+    def test_str_enum_same_value_no_diff(self):
+        # str-based Enum with same value: both .value paths taken, result equal → no diff
+        class Status(str, Enum):
+            ACTIVE = 'active'
+
+        result = DeepDiff(Status.ACTIVE, Status.ACTIVE)
+        assert result == {}
+
 
 # ─── DeepDiff._diff_tuple ────────────────────────────────────────────────────
 
