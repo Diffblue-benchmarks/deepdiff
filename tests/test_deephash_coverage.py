@@ -699,3 +699,30 @@ class TestDeepHashMainHash:
 
         dh = DeepHash(Color.RED, use_enum_value=True)
         assert dh[Color.RED] is not None
+
+
+class TestDeepHashPolarsDataFrame:
+    def test_hash_polars_dataframe(self):
+        import polars as pl
+
+        df = pl.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"]})
+        dh = DeepHash(df)
+        assert df in dh
+
+    def test_hash_polars_dataframe_same_content_same_hash(self):
+        import polars as pl
+
+        df1 = pl.DataFrame({"a": [1, 2], "b": [3, 4]})
+        df2 = pl.DataFrame({"a": [1, 2], "b": [3, 4]})
+        dh1 = DeepHash(df1)
+        dh2 = DeepHash(df2)
+        assert dh1[df1] == dh2[df2]
+
+    def test_hash_polars_dataframe_different_content_different_hash(self):
+        import polars as pl
+
+        df1 = pl.DataFrame({"a": [1, 2], "b": [3, 4]})
+        df2 = pl.DataFrame({"a": [1, 2], "b": [3, 5]})
+        dh1 = DeepHash(df1)
+        dh2 = DeepHash(df2)
+        assert dh1[df1] != dh2[df2]
