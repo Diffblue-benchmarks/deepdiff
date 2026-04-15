@@ -12,6 +12,8 @@ from deepdiff import DeepDiff
 from deepdiff.diff import (
     _report_progress, PROGRESS_MSG, PASSES_COUNT, DIFF_COUNT,
     CUTOFF_RANGE_ERROR_MSG, VERBOSE_LEVEL_RANGE_MSG, PURGE_LEVEL_RANGE_MSG,
+    DISTANCE_CACHE_ENABLED, DISTANCE_CACHE_HIT_COUNT,
+    PREVIOUS_DIFF_COUNT, PREVIOUS_DISTANCE_CACHE_HIT_COUNT,
 )
 
 
@@ -830,3 +832,63 @@ class TestDiffUncoveredBranches:
         m2 = MyModel(x=2, y='hello')
         result = DeepDiff(m1, m2)
         assert 'values_changed' in result
+
+
+# ─── DeepDiff._auto_off_cache ─────────────────────────────────────────────────
+
+class TestAutoOffCache:
+    def _make_diff_with_cache(self):
+        """Create a DeepDiff instance with cache enabled."""
+        dd = DeepDiff([1, 2, 3], [1, 2, 4], cache_size=1000, ignore_order=True)
+        return dd
+
+    def test_auto_off_cache_disables_when_angle_below_threshold(self):
+        # Lines 1678-1682: cache enabled, angle < threshold -> disables cache
+        dd = self._make_diff_with_cache()
+        dd._stats[DISTANCE_CACHE_ENABLED] = True
+        dd._stats[DIFF_COUNT] = 100
+        dd._stats[PREVIOUS_DIFF_COUNT] = 0
+        dd._stats[DISTANCE_CACHE_HIT_COUNT] = 5
+        dd._stats[PREVIOUS_DISTANCE_CACHE_HIT_COUNT] = 0
+        # angle = (5 - 0) / (100 - 0) = 0.05 < 0.25 threshold
+        dd._auto_off_cache()
+        assert dd._stats[DISTANCE_CACHE_ENABLED] is False
+
+    def test_auto_off_cache_keeps_enabled_when_angle_above_threshold(self):
+        # Lines 1678-1680: cache enabled, angle >= threshold -> cache stays enabled
+        dd = self._make_diff_with_cache()
+        dd._stats[DISTANCE_CACHE_ENABLED] = True
+        dd._stats[DIFF_COUNT] = 100
+        dd._stats[PREVIOUS_DIFF_COUNT] = 0
+        dd._stats[DISTANCE_CACHE_HIT_COUNT] = 50
+        dd._stats[PREVIOUS_DISTANCE_CACHE_HIT_COUNT] = 0
+        # angle = (50 - 0) / (100 - 0) = 0.5 >= 0.25 threshold
+        dd._auto_off_cache()
+        assert dd._stats[DISTANCE_CACHE_ENABLED] is True
+
+    def test_auto_off_cache_skips_when_cache_disabled(self):
+        # Line 1678 only: cache disabled -> inner body never runs
+        dd = self._make_diff_with_cache()
+        dd._stats[DISTANCE_CACHE_ENABLED] = False
+        dd._stats[DIFF_COUNT] = 100
+        dd._stats[PREVIOUS_DIFF_COUNT] = 0
+        dd._stats[DISTANCE_CACHE_HIT_COUNT] = 0
+        dd._stats[PREVIOUS_DISTANCE_CACHE_HIT_COUNT] = 0
+        dd._auto_off_cache()
+        assert dd._stats[DISTANCE_CACHE_ENABLED] is False
+
+    def test_auto_off_cache_logs_message_when_disabling(self):
+        # Lines 1681-1682: progress_logger called when cache is disabled
+        dd = self._make_diff_with_cache()
+        dd._stats[DISTANCE_CACHE_ENABLED] = True
+        dd._stats[DIFF_COUNT] = 100
+        dd._stats[PREVIOUS_DIFF_COUNT] = 0
+        dd._stats[DISTANCE_CACHE_HIT_COUNT] = 1
+        dd._stats[PREVIOUS_DISTANCE_CACHE_HIT_COUNT] = 0
+        # angle = 0.01 < 0.25
+        logged = []
+        dd.progress_logger = logged.append
+        dd._auto_off_cache()
+        assert dd._stats[DISTANCE_CACHE_ENABLED] is False
+        assert len(logged) == 1
+        assert 'distance cache' in logged[0]
