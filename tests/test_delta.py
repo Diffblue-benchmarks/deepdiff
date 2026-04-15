@@ -737,6 +737,74 @@ class TestDeltaIgnoreOrder:
         result = delta + t1
         assert sorted(result["a"]) == sorted(t2["a"])
 
+    def test_do_ignore_order_list_manual_diff(self):
+        """Covers _do_ignore_order body: basic list with added and removed indexes."""
+        t1 = [1, 2, 3]
+        diff = {
+            'iterable_items_added_at_indexes': {'root': {0: 10}},
+            'iterable_items_removed_at_indexes': {'root': {0: 1}},
+        }
+        delta = Delta(diff)
+        result = delta + t1
+        assert 10 in result
+        assert 2 in result
+        assert 3 in result
+        assert 1 not in result
+
+    def test_do_ignore_order_only_added(self):
+        """Covers _do_ignore_order with only added items and no removals."""
+        t1 = [1, 2, 3]
+        diff = {
+            'iterable_items_added_at_indexes': {'root': {3: 99}},
+            'iterable_items_removed_at_indexes': {},
+        }
+        delta = Delta(diff)
+        result = delta + t1
+        assert 99 in result
+        assert 1 in result
+        assert 2 in result
+        assert 3 in result
+
+    def test_do_ignore_order_tuple_object(self):
+        """Covers _do_ignore_order lines 823-824: result is converted back to tuple."""
+        t1 = {'items': (1, 2, 3)}
+        diff = {
+            'iterable_items_added_at_indexes': {"root['items']": {0: 10}},
+            'iterable_items_removed_at_indexes': {"root['items']": {0: 1}},
+        }
+        delta = Delta(diff)
+        result = delta + t1
+        assert isinstance(result['items'], tuple)
+        assert 10 in result['items']
+        assert 2 in result['items']
+        assert 3 in result['items']
+
+    def test_do_ignore_order_numpy_array(self):
+        """Covers _do_ignore_order lines 799-800: numpy ndarray uses .size > 0 check."""
+        try:
+            import numpy as np
+        except ImportError:
+            pytest.skip("numpy not installed")
+        t1 = {'arr': np.array([1, 2, 3])}
+        diff = {
+            'iterable_items_added_at_indexes': {"root['arr']": {0: 10}},
+            'iterable_items_removed_at_indexes': {"root['arr']": {0: 1}},
+        }
+        delta = Delta(diff)
+        result = delta + t1
+        assert 10 in result['arr']
+
+    def test_do_ignore_order_indexes_not_found(self):
+        """Covers _do_ignore_order lines 819-821: fixed index not found after old items exhausted."""
+        t1 = [1, 2, 3]
+        diff = {
+            'iterable_items_added_at_indexes': {'root': {5: 'new_item'}},
+            'iterable_items_removed_at_indexes': {'root': {0: 1, 1: 2, 2: 3}},
+        }
+        delta = Delta(diff)
+        result = delta + t1
+        assert 'new_item' in result
+
 
 # ---------------------------------------------------------------------------
 # TestDeltaGetReverseMethod
