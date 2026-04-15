@@ -1222,3 +1222,38 @@ class TestGetDistanceCacheKey:
         b2 = b'aaaa'
         result = DeepDiff._get_distance_cache_key.__wrapped__(b1, b2)
         assert result == b'zzzz' + b'--' + b'aaaa' + b'dc'
+
+
+# ─── DeepDiff._create_hashtable ──────────────────────────────────────────────
+
+class TestCreateHashtable:
+    """Tests for uncovered lines in _create_hashtable (lines 1161-1165, 1173-1174)."""
+
+    def test_unicode_decode_error_reraises_with_modified_reason(self):
+        # Lines 1161-1163: UnicodeDecodeError is caught, reason modified, then re-raised.
+        # Use a set containing bytes that cannot be decoded as UTF-8.
+        invalid_bytes = b'\xff\xfe\xfd'
+        with pytest.raises(UnicodeDecodeError):
+            DeepDiff({invalid_bytes}, {b'hello'})
+
+    def test_not_implemented_error_reraises_when_operator_missing_method(self):
+        # Lines 1164-1165: NotImplementedError is caught and re-raised when a
+        # custom operator lacks normalize_value_for_hashing.
+        class OperatorWithoutNormalize:
+            def match(self, level):
+                return True
+
+            def give_up_diffing(self, level, diff_instance):
+                return False
+
+        op = OperatorWithoutNormalize()
+        with pytest.raises(NotImplementedError):
+            DeepDiff([1, 2], [2, 3], ignore_order=True, custom_operators=[op])
+
+    def test_key_error_silently_skipped_for_excluded_types(self):
+        # Lines 1173-1174: KeyError from deep_hash[item] is caught with pass.
+        # When exclude_types excludes the item type, DeepHash does not store a hash
+        # for that item, so deep_hash[item] raises KeyError which is silently ignored.
+        result = DeepDiff([1, 2, 3], [1, 2, 4], ignore_order=True, exclude_types=[int])
+        # All ints are excluded, so no differences are reported.
+        assert result == {}
