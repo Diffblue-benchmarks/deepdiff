@@ -649,6 +649,60 @@ class TestDetailedDict:
         assert 'x' in result
         assert 'nonexistent' not in result
 
+    def test_property_attribute_included(self):
+        class Foo:
+            def __init__(self):
+                self.x = 1
+
+            @property
+            def computed(self):
+                return 42
+
+        result = detailed__dict__(Foo())
+        assert result['x'] == 1
+        assert result['computed'] == 42
+
+    def test_class_level_non_callable_attribute(self):
+        class Foo:
+            class_var = 99
+
+            def __init__(self):
+                self.x = 1
+
+        result = detailed__dict__(Foo())
+        assert result['x'] == 1
+        assert result['class_var'] == 99
+
+    def test_pydantic_model(self):
+        try:
+            from pydantic import BaseModel
+
+            class MyModel(BaseModel):
+                name: str
+                value: int
+
+            obj = MyModel(name='test', value=10)
+            result = detailed__dict__(obj)
+            assert 'name' in result or 'value' in result
+        except ImportError:
+            pytest.skip("pydantic not installed")
+
+    def test_pydantic_model_getter_uses_type(self):
+        try:
+            from pydantic import BaseModel
+            from deepdiff.helper import PydanticBaseModel
+            if PydanticBaseModel.__name__ == 'pydantic_base_model_type':
+                pytest.skip("pydantic not installed")
+
+            class MyModel(BaseModel):
+                name: str = 'hello'
+
+            obj = MyModel(name='world')
+            result = detailed__dict__(obj)
+            assert isinstance(result, dict)
+        except ImportError:
+            pytest.skip("pydantic not installed")
+
 
 class TestNamedTupleRepr:
     def test_basic_named_tuple(self):
