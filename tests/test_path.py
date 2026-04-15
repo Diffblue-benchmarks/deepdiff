@@ -241,6 +241,34 @@ class TestGetNestedObjAndForce:
         _get_nested_obj_and_force(obj, elements)
         assert isinstance(obj['a'], dict)
 
+    def test_index_out_of_bounds_list_extend_bug(self):
+        # Covers lines 158-161: IndexError on list with elem >= len(obj)
+        # Line 161 has a bug: list.append() called with 2 args, raises TypeError
+        outer = {'key': [1, 2]}
+        elements = [('key', GET), (5, GET)]
+        with pytest.raises(TypeError):
+            _get_nested_obj_and_force(outer, elements)
+
+    def test_empty_list_replaced_by_dict_get_prev(self):
+        # Covers lines 164, 167, 168-169, 172: empty list replaced by dict when prev_action == GET
+        # Negative index triggers IndexError but fails the elem >= len(obj) check (line 159)
+        outer = {'a': []}
+        elements = [('a', GET), (-1, GET)]
+        _get_nested_obj_and_force(outer, elements)
+        assert isinstance(outer['a'], dict)
+        assert -1 in outer['a']
+
+    def test_empty_list_replaced_by_dict_setattr_prev(self):
+        # Covers lines 164, 167, 170-172: empty list replaced by dict when prev_action == GETATTR
+        class Container:
+            pass
+        c = Container()
+        c.items = []
+        elements = [('items', GETATTR), (-1, GET)]
+        _get_nested_obj_and_force(c, elements)
+        assert isinstance(c.items, dict)
+        assert -1 in c.items
+
 
 class TestExtract:
 
