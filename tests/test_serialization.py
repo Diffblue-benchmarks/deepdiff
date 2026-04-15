@@ -420,6 +420,78 @@ class TestSaveContent:
         with pytest.raises(UnsupportedFormatErr):
             _save_content({'key': 'value'}, str(p), file_type='xyz')
 
+    def test_save_toml(self, tmp_path):
+        import sys
+        if 'tomli_w' not in sys.modules:
+            pytest.importorskip('tomli_w')
+        data = {'key': 'value', 'number': 42}
+        p = tmp_path / 'test.toml'
+        _save_content(data, str(p), file_type='toml')
+        assert p.exists()
+        result = load_path_content(str(p))
+        assert result == data
+
+    def test_save_toml_branch(self, tmp_path):
+        import tomli_w as _tomli_w
+        data = {'name': 'test', 'enabled': True}
+        p = tmp_path / 'test2.toml'
+        result = _save_content(data, str(p), file_type='toml')
+        assert p.exists()
+
+    def test_save_yaml_mocked(self, tmp_path, mocker):
+        import sys
+        import io
+
+        written_content = []
+
+        mock_yaml = mocker.MagicMock()
+
+        def fake_safe_dump(content, stream):
+            text = 'key: value\n'
+            stream.write(text)
+            written_content.append(text)
+
+        mock_yaml.safe_dump.side_effect = fake_safe_dump
+        mocker.patch.dict(sys.modules, {'yaml': mock_yaml})
+
+        data = {'key': 'value'}
+        p = tmp_path / 'test_mock.yaml'
+        _save_content(data, str(p), file_type='yaml')
+        assert p.exists()
+        mock_yaml.safe_dump.assert_called_once()
+
+    def test_save_yml_variant_mocked(self, tmp_path, mocker):
+        import sys
+
+        mock_yaml = mocker.MagicMock()
+
+        def fake_safe_dump(content, stream):
+            stream.write('key: value\n')
+
+        mock_yaml.safe_dump.side_effect = fake_safe_dump
+        mocker.patch.dict(sys.modules, {'yaml': mock_yaml})
+
+        data = {'key': 'value'}
+        p = tmp_path / 'test_mock.yml'
+        _save_content(data, str(p), file_type='yml')
+        assert p.exists()
+        mock_yaml.safe_dump.assert_called_once()
+
+    def test_save_csv_with_clevercsv(self, tmp_path, mocker):
+        import sys
+        import csv
+
+        mock_clevercsv = mocker.MagicMock()
+        mock_clevercsv.DictWriter = csv.DictWriter
+        mocker.patch.dict(sys.modules, {'clevercsv': mock_clevercsv})
+
+        data = [{'name': 'Alice', 'age': '30'}, {'name': 'Bob', 'age': '25'}]
+        p = tmp_path / 'test_clever.csv'
+        _save_content(data, str(p), file_type='csv')
+        assert p.exists()
+        content = p.read_text()
+        assert 'Alice' in content
+
 
 class TestJsonConvertorDefault:
     def test_decimal(self):
