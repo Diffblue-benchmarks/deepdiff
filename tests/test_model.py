@@ -570,6 +570,55 @@ class TestDiffLevel:
             path2 = change.path()  # Should use cache
             assert path1 == path2
 
+    def test_path_get_parent_too_cache_hit(self):
+        # Covers lines 720-721: second call hits cache when get_parent_too=True
+        t1 = {'a': 1}
+        t2 = {'a': 2}
+        ddiff = DeepDiff(t1, t2, view='tree')
+        for change in ddiff['values_changed']:
+            result1 = change.path(get_parent_too=True)
+            result2 = change.path(get_parent_too=True)  # cache hit
+            assert result1 == result2
+            assert len(result1) == 3
+            assert result1[0] == "root"
+            assert result1[2] == "root['a']"
+
+    def test_path_moved_flag_flips_use_t2(self):
+        # Covers line 740: when a level has additional['moved']=True and reporting_move=False,
+        # level_use_t2 = not use_t2 is triggered
+        t1_parent = {'a': 1}
+        t2_parent = {'a': 2}
+        root = DiffLevel(t1=t1_parent, t2=t2_parent, additional={'moved': True})
+        leaf = DiffLevel(t1=1, t2=2)
+        root.down = leaf
+        root.t1_child_rel = DictRelationship(t1_parent, 1, 'a')
+        root.t2_child_rel = DictRelationship(t2_parent, 2, 'a')
+        path = leaf.path(reporting_move=False)
+        assert path == "root['a']"
+
+    def test_path_breaks_when_next_rel_is_none(self):
+        # Covers line 751: break when both t1_child_rel and t2_child_rel are None
+        root = DiffLevel(t1={'a': 1}, t2={'a': 2})
+        mid = DiffLevel(t1=1, t2=2)
+        leaf = DiffLevel(t1='x', t2='y')
+        root.down = mid
+        mid.down = leaf
+        root.t1_child_rel = DictRelationship(root.t1, mid.t1, 'a')
+        root.t2_child_rel = DictRelationship(root.t2, mid.t2, 'a')
+        # mid has no child_rels (None by default) -> loop breaks at mid
+        path = leaf.path()
+        assert path == "root['a']"
+
+    def test_path_returns_none_for_non_representable_relationship(self):
+        # Covers lines 762-763: result=None when get_param_repr returns falsy with force=None
+        root = DiffLevel(t1=[1, 2], t2=[1, 3])
+        leaf = DiffLevel(t1=2, t2=3)
+        root.down = leaf
+        root.t1_child_rel = NonSubscriptableIterableRelationship(root.t1, leaf.t1, 1)
+        root.t2_child_rel = NonSubscriptableIterableRelationship(root.t2, leaf.t2, 1)
+        path = leaf.path(force=None)
+        assert path is None
+
     def test_get_root_key(self):
         t1 = {'x': 1}
         t2 = {'x': 2}
